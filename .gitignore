@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+out/
+releases/
+*.log
+.env*
+*.key
+*.pem
+.cache/
+.cache/**
+.vscode/
+.idea/
