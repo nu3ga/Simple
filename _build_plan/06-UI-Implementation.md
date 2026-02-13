@@ -28,6 +28,7 @@ Source: C:\Users\edgol\Desktop\simple\inputs\command_center_ui_prototype_preview
 - Risk badges (low/medium/high).
 
 ## Implementation plan (Phase 1)
+- SPA served by the Gateway (loopback default) per ADR-0006.
 - Recreate prototype components in our UI stack (React + Tailwind + shadcn UI).
 - Wire data to backend via typed API contracts.
 - Implement reduced-motion toggle to disable framer-motion transitions.

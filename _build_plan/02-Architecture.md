@@ -32,9 +32,10 @@
 8) **Tools**
    - Browser, canvas, nodes, sessions, messaging actions.
    - Evidence: README tools list; src/browser/*; src/canvas-host/*; src/node-host/*.
-9) **UI**
-   - Control UI + WebChat; must match provided prototype.
-   - Evidence: ui/; docs/web/*; provided JSX prototype.
+9) **UI (web-first)**
+   - SPA served by Gateway on loopback by default; Control UI + WebChat; must match provided prototype.
+   - Desktop shell deferred (optional thin launcher in Phase 2/3).
+   - Evidence: docs/web/*; provided JSX prototype; ADR-0006.
 
 ## Layer separation & contracts
 - **UI ↔ Gateway**: typed API contracts (WS + HTTP). API surface in 05-API-Contracts.md.
