@@ -1,0 +1,25 @@
+{
+  "name": "simple",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/gateway/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/gateway/server.js",
+    "test": "node --test --import tsx",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "json5": "^2.2.3",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "@types/ws": "^8.5.13",
+    "@playwright/test": "^1.50.1",
+    "playwright": "^1.50.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

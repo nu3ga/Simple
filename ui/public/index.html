@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Simple Gateway UI</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>Gateway Control</h1>
+      <section class="card">
+        <h2>Status</h2>
+        <div id="status" class="status">Initializing…</div>
+        <div class="row">
+          <label>Token</label>
+          <input id="token" type="password" placeholder="Gateway token" />
+          <button id="check">Check status</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Pairing</h2>
+        <div id="pairingState" class="status">No request</div>
+        <div class="row">
+          <label>Channel</label>
+          <input id="channel" placeholder="telegram" />
+          <label>Sender</label>
+          <input id="sender" placeholder="+15551234567" />
+          <button id="request">Request pairing</button>
+        </div>
+        <div class="row">
+          <label>Approve code</label>
+          <input id="approveCode" placeholder="123456" />
+          <button id="approve">Approve</button>
+        </div>
+        <pre id="pairingList"></pre>
+      </section>
+
+      <section class="card">
+        <h2>Audit</h2>
+        <pre id="audit"></pre>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>
