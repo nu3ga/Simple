@@ -1254,6 +1254,11 @@ tabRequests.addEventListener('click', () => refreshPermissions('requests'));
 tabGrants.addEventListener('click', () => refreshPermissions('grants'));
 tabDenied.addEventListener('click', () => refreshPermissions('denied'));
 auditSearch.addEventListener('input', refreshAudit);
+const auditParam = new URLSearchParams(window.location.search).get('audit');
+if (auditParam) {
+  auditSearch.value = auditParam;
+  refreshAudit();
+}
 auditTime.addEventListener('change', refreshAudit);
 auditActor.addEventListener('change', refreshAudit);
 auditAction.addEventListener('input', refreshAudit);

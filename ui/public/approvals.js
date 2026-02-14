@@ -63,7 +63,9 @@ function render() {
     const items = state.permissions.filter((req) => matchesSearch(`${req.action} ${req.subject?.kind || ''}`) && matchesRisk(req));
     approvalsList.innerHTML = items.length ? '' : '<div class="status">No permission requests</div>';
     items.forEach((req) => {
-      const trace = req.correlationId ? `<div class="timelineMeta">Trace: ${req.correlationId}</div>` : '';
+      const trace = req.correlationId
+        ? `<div class="timelineMeta">Trace: ${req.correlationId} <a href="/?token=${token}&audit=${req.correlationId}">View audit</a></div>`
+        : '';
       const card = document.createElement('div');
       card.className = 'approvalItem';
       card.innerHTML = `
@@ -150,6 +152,14 @@ approvalsList.addEventListener('click', async (e) => {
     refreshApprovals();
   }
 });
+
+(function initToken() {
+  const params = new URLSearchParams(window.location.search);
+  const audit = params.get('audit');
+  if (audit) {
+    activeTab = 'permissions';
+  }
+})();
 
 tabPairing.addEventListener('click', () => {
   activeTab = 'pairing';
