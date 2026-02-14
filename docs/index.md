@@ -10,6 +10,9 @@
 - [Channels overview](./channels/index.md)
 - [Telegram](./channels/telegram.md)
 
+## Home
+- [Mission Control](./home/mission-control.md)
+
 ## Canvas
 - [Overview](./canvas/overview.md)
 - [Blocks](./canvas/blocks.md)

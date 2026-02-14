@@ -8,7 +8,7 @@
   </head>
   <body>
     <main class="container">
-      <h1>Gateway Control</h1>
+      <h1>Mission Control</h1>
       <section class="card">
         <h2>Status</h2>
         <div id="status" class="status">Initializing…</div>
@@ -16,6 +16,29 @@
           <label>Token</label>
           <input id="token" type="password" placeholder="Gateway token" />
           <button id="check">Check status</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>System Status</h2>
+        <div id="systemStrip" class="statusStrip"></div>
+        <div class="row">
+          <button id="quickTask">New Task</button>
+          <button id="quickAutomation">New Automation</button>
+          <button id="quickSkill">Install Skill</button>
+          <button id="quickChannel">Connect Channel</button>
+          <button id="quickCanvas">Open Canvas</button>
+        </div>
+      </section>
+
+      <section class="card grid-two">
+        <div>
+          <h2>Now running</h2>
+          <div id="timeline" class="timelineList"></div>
+        </div>
+        <div>
+          <h2>Approvals & Alerts</h2>
+          <div id="approvalsPanel"></div>
         </div>
       </section>
 

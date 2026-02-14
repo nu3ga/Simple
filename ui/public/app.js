@@ -52,6 +52,14 @@ const routeList = document.getElementById('routeList');
 const channelInbox = document.getElementById('channelInbox');
 const homePinnedWidgets = document.getElementById('homePinnedWidgets');
 const homePinnedEmpty = document.getElementById('homePinnedEmpty');
+const systemStrip = document.getElementById('systemStrip');
+const timeline = document.getElementById('timeline');
+const approvalsPanel = document.getElementById('approvalsPanel');
+const quickTask = document.getElementById('quickTask');
+const quickAutomation = document.getElementById('quickAutomation');
+const quickSkill = document.getElementById('quickSkill');
+const quickChannel = document.getElementById('quickChannel');
+const quickCanvas = document.getElementById('quickCanvas');
 
 const state = {
   status: 'offline',
@@ -67,6 +75,7 @@ const state = {
   routes: [],
   inbox: [],
   pinnedCanvas: [],
+  mission: null,
 };
 
 function setStatus(text, cls) {
@@ -175,6 +184,142 @@ async function refreshPinnedWidgets() {
     state.pinnedCanvas = data.docs ?? [];
     renderPinnedWidgets(state.pinnedCanvas);
   } catch {}
+}
+
+async function refreshMissionControl() {
+  try {
+    const res = await api('/api/mission-control');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.mission = data;
+    renderSystemStrip(data.system);
+    renderTimeline(data.recentEvents ?? []);
+    renderApprovals(data.approvals, data.failures ?? []);
+  } catch {}
+}
+
+function renderSystemStrip(system) {
+  if (!systemStrip) return;
+  if (!system) {
+    systemStrip.innerHTML = '<div class="statusTile">System unavailable</div>';
+    return;
+  }
+  const channelsLine = system.channelsConnected === 0 ? 'No channels connected' : `${system.channelsConnected}`;
+  systemStrip.innerHTML = `
+    <div class="statusTile"><strong>Gateway</strong><div>${system.gateway.status} • ${system.gateway.bind}:${system.gateway.port}</div></div>
+    <div class="statusTile"><strong>Last event</strong><div>${system.lastEventAt || '—'}</div></div>
+    <div class="statusTile"><strong>Channels connected</strong><div>${channelsLine}</div></div>
+    <div class="statusTile"><strong>Pending approvals</strong><div>${system.pendingApprovals}</div></div>
+  `;
+}
+
+function renderTimeline(events = []) {
+  if (!timeline) return;
+  if (!events.length) {
+    timeline.innerHTML = '<div class="status">No recent activity yet</div>';
+    return;
+  }
+  timeline.innerHTML = '';
+  events.forEach((event) => {
+    const item = document.createElement('div');
+    item.className = 'timelineItem';
+    const risk = event.meta?.riskLevel ? `<span class="chip ${event.meta.riskLevel}">Risk: ${event.meta.riskLevel}</span>` : '';
+    item.innerHTML = `
+      <div><strong>${event.action}</strong></div>
+      <div class="timelineMeta">
+        <span>${new Date(event.at).toLocaleTimeString()}</span>
+        <span>${event.actor?.kind || 'system'}</span>
+        <span>${event.target || '—'}</span>
+        ${risk}
+      </div>
+    `;
+    item.addEventListener('click', () => {
+      auditSearch.value = event.correlationId || event.action;
+      refreshAudit();
+      document.getElementById('auditList')?.scrollIntoView({ behavior: 'smooth' });
+    });
+    timeline.appendChild(item);
+  });
+}
+
+function renderApprovals(approvals, failures = []) {
+  if (!approvalsPanel) return;
+  const pairing = approvals?.pairing ?? [];
+  const permissions = approvals?.permissions ?? [];
+  let html = '';
+  if (!pairing.length && !permissions.length && !failures.length) {
+    approvalsPanel.innerHTML = '<div class="status">No approvals pending</div>';
+    return;
+  }
+
+  pairing.forEach((req) => {
+    html += `
+      <div class="approvalItem">
+        <strong>Pairing request</strong>
+        <div class="timelineMeta">${req.channel} • ${req.sender}</div>
+        <div class="approvalActions">
+          <button data-action="approve-pair" data-channel="${req.channel}" data-code="${req.code}">Approve</button>
+        </div>
+      </div>
+    `;
+  });
+
+  permissions.forEach((req) => {
+    html += `
+      <div class="approvalItem">
+        <strong>Permission request</strong>
+        <div class="timelineMeta">${req.action} • ${req.subject?.kind || 'unknown'}</div>
+        <div class="approvalActions">
+          <button data-action="approve-permission" data-id="${req.id}">Approve</button>
+          <button data-action="deny-permission" data-id="${req.id}">Deny</button>
+        </div>
+      </div>
+    `;
+  });
+
+  failures.forEach((fail) => {
+    html += `
+      <div class="approvalItem">
+        <strong>Channel issue</strong>
+        <div class="timelineMeta">${fail.displayName} • ${fail.lastError || fail.status}</div>
+        <div class="approvalActions">
+          <button data-action="retry-channel" data-id="${fail.id}">Retry</button>
+        </div>
+      </div>
+    `;
+  });
+
+  approvalsPanel.innerHTML = html;
+
+  approvalsPanel.querySelectorAll('button').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      const action = btn.dataset.action;
+      if (action === 'approve-pair') {
+        await api('/pairing/approve', {
+          method: 'POST',
+          body: JSON.stringify({ channel: btn.dataset.channel, code: btn.dataset.code }),
+        });
+        refreshPairingList();
+        refreshMissionControl();
+      }
+      if (action === 'approve-permission' || action === 'deny-permission') {
+        const req = permissions.find((item) => item.id === btn.dataset.id);
+        if (!req) return;
+        await api('/api/permissions/decide', {
+          method: 'POST',
+          body: JSON.stringify({
+            subject: req.subject,
+            decision: action === 'deny-permission' ? 'deny' : 'allow',
+            scopes: req.scopes,
+            requestId: req.id,
+            actorId: 'user:local',
+          }),
+        });
+        refreshPermissions();
+        refreshMissionControl();
+      }
+    });
+  });
 }
 
 function renderPinnedWidgets(docs = []) {
@@ -1047,6 +1192,12 @@ telegramPair?.addEventListener('click', requestTelegramPairing);
 telegramApprove?.addEventListener('click', approveTelegramPairing);
 routeAdd?.addEventListener('click', addRouteRule);
 
+quickTask?.addEventListener('click', () => alert('New Task is a placeholder in v1.'));
+quickAutomation?.addEventListener('click', () => alert('New Automation is a placeholder in v1.'));
+quickSkill?.addEventListener('click', () => document.getElementById('skillSource')?.scrollIntoView({ behavior: 'smooth' }));
+quickChannel?.addEventListener('click', () => document.getElementById('channelGallery')?.scrollIntoView({ behavior: 'smooth' }));
+quickCanvas?.addEventListener('click', () => window.open('/canvas', '_blank'));
+
 routeList?.addEventListener('click', (e) => {
   const card = e.target.closest('.routeItem');
   if (!card) return;
@@ -1137,4 +1288,5 @@ refreshChannels();
 refreshRoutes();
 refreshInbox();
 refreshPinnedWidgets();
+refreshMissionControl();
 refreshAudit();

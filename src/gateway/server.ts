@@ -592,6 +592,33 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (reqPath === "/api/mission-control" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const channels = listChannels();
+    const pairing = listPairingRequests();
+    const permissions = listPermissionRequests();
+    const recent = getRecentAuditEvents(10);
+    const pendingPairing = pairing.filter((item) => !item.approved && new Date(item.expiresAt).getTime() > Date.now());
+    const pendingPermissions = permissions.filter((item) => item.status === "pending");
+    const failures = channels.filter((item) => item.status === "error" || item.lastError);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        system: {
+          gateway: { status: "online", host, port, bind: host },
+          lastEventAt: recent[0]?.at ?? null,
+          channelsConnected: channels.filter((item) => item.status === "connected").length,
+          pendingApprovals: pendingPairing.length + pendingPermissions.length,
+        },
+        channels,
+        approvals: { pairing: pendingPairing, permissions: pendingPermissions },
+        recentEvents: recent,
+        failures,
+      }),
+    );
+    return;
+  }
+
   if (req.url === "/api/permissions/requests" && req.method === "GET") {
     if (!requireAuth(req, res)) return;
     const requests = listPermissionRequests();

@@ -5,6 +5,22 @@ body { font-family: system-ui, sans-serif; background: #0b0f14; color: #e6edf3; 
 input, select { background: #0b1220; color: #e6edf3; border: 1px solid #334155; border-radius: 8px; padding: 8px; }
 button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
 .status { padding: 8px; border-radius: 8px; background: #0b1220; border: 1px solid #334155; }
+
+.grid-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+
+.statusStrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+
+.statusTile { border: 1px solid #1f2937; border-radius: 10px; padding: 10px; background: #0f172a; display: grid; gap: 6px; }
+
+.timelineList { display: grid; gap: 10px; }
+
+.timelineItem { border: 1px solid #1f2937; border-radius: 10px; padding: 10px; background: #0f172a; display: grid; gap: 6px; cursor: pointer; }
+
+.timelineMeta { color: #94a3b8; font-size: 0.8rem; display: flex; gap: 8px; flex-wrap: wrap; }
+
+.approvalItem { border: 1px solid #1f2937; border-radius: 10px; padding: 10px; background: #0f172a; display: grid; gap: 6px; margin-bottom: 8px; }
+
+.approvalActions { display: flex; gap: 8px; }
 .stack { display: grid; gap: 8px; margin-top: 8px; }
 .card.nested { background: #0b1220; border-color: #334155; }
 
