@@ -52,6 +52,7 @@
     "Write docs: Security + Pairing + Audit",
     "Write docs: Channels + Troubleshooting",
     "Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)",
-    "Channels thin slice: Telegram integration + routing + inbox + audit events"
+    "Channels thin slice: Telegram integration + routing + inbox + audit events",
+    "Canvas v1: safe blocks + render protocol + UI + export placeholder"
   ]
 }

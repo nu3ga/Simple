@@ -1,0 +1,32 @@
+body { font-family: system-ui, sans-serif; background: #0b0f14; color: #e6edf3; margin: 0; }
+.canvasShell { display: grid; grid-template-columns: 260px 1fr; height: 100vh; }
+.canvasSidebar { border-right: 1px solid #1f2937; background: #0f172a; padding: 20px; display: grid; gap: 16px; }
+.sidebarHeader h2 { margin: 0; }
+.sidebarMeta { color: #94a3b8; font-size: 0.85rem; }
+.sidebarSection { display: grid; gap: 8px; }
+.sidebarSection h3 { margin: 0; font-size: 0.9rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.08em; }
+.canvasMain { display: grid; grid-template-rows: auto 1fr; padding: 24px; gap: 16px; }
+.canvasTopbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid #1f2937; padding-bottom: 12px; }
+.canvasTitle { font-size: 1.4rem; font-weight: 600; }
+.canvasMeta { color: #94a3b8; font-size: 0.85rem; }
+.canvasActions { display: flex; gap: 8px; }
+button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+.canvasEmpty { border: 1px dashed #334155; border-radius: 12px; padding: 24px; text-align: center; }
+.canvasRenderer { display: grid; gap: 16px; }
+.canvasCard { background: #0f172a; border: 1px solid #1f2937; border-radius: 12px; padding: 16px; display: grid; gap: 8px; }
+.canvasCard.compact { padding: 12px; }
+.canvasCardTitle { font-weight: 600; }
+.canvasCardActions { display: flex; gap: 8px; flex-wrap: wrap; }
+.canvasRowMeta { color: #94a3b8; font-size: 0.85rem; }
+.canvasChecklist { display: grid; gap: 6px; }
+.canvasTable { width: 100%; border-collapse: collapse; }
+.canvasTable th, .canvasTable td { border-bottom: 1px solid #1f2937; padding: 6px; text-align: left; }
+.notice.info { border-left: 3px solid #38bdf8; }
+.notice.warning { border-left: 3px solid #f59e0b; }
+.notice.error { border-left: 3px solid #ef4444; }
+.notice.success { border-left: 3px solid #22c55e; }
+.sidebarItem { border: 1px solid #1f2937; border-radius: 10px; padding: 10px; cursor: pointer; display: grid; gap: 4px; background: #0b1220; }
+.sidebarItem.active { border-color: #60a5fa; }
+.sidebarItemTitle { font-weight: 600; }
+.sidebarItemMeta { color: #94a3b8; font-size: 0.75rem; }

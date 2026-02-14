@@ -22,6 +22,8 @@ import {
   upsertChannel,
 } from "../channels/store.js";
 import { matchRoute } from "../channels/routing.js";
+import { validateCanvasDoc, sanitizeMarkdown } from "../canvas/schema.js";
+import { createCanvasDoc, getCanvasDoc, listCanvasDocs, updateCanvasDoc, upsertCanvasDoc } from "../canvas/store.js";
 import { scanLocalSkill } from "../skills/scan.js";
 import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
 import {
@@ -106,12 +108,13 @@ function isDevMode(): boolean {
 const server = http.createServer(async (req, res) => {
   setSecurityHeaders(res);
   setCors(res, req);
+  const reqPath = req.url?.split("?")[0] ?? "";
   if (req.method === "OPTIONS") {
     res.writeHead(204);
     res.end();
     return;
   }
-  if (req.url === "/health") {
+  if (reqPath === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok" }));
     return;
@@ -192,6 +195,131 @@ const server = http.createServer(async (req, res) => {
     if (!requireAuth(req, res)) return;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ inbox: listInbox() }));
+    return;
+  }
+
+  if (req.url === "/api/canvas" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const docs = listCanvasDocs();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ docs }));
+    return;
+  }
+
+  if (req.url === "/api/canvas" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const doc = createCanvasDoc(payload.title ?? "Untitled", payload.source ?? { kind: "manual", id: "user" });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ doc }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/canvas/") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const id = req.url.split("/")[3];
+    const doc = id ? getCanvasDoc(id) : null;
+    if (!doc) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "canvas_not_found" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ doc }));
+    return;
+  }
+
+  if (req.url?.startsWith("/api/canvas/") && req.method === "PUT") {
+    if (!requireAuth(req, res)) return;
+    const id = req.url.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const validation = validateCanvasDoc(payload);
+      if (!validation.ok || !validation.doc) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid_canvas", details: validation.errors }));
+        return;
+      }
+      const doc = updateCanvasDoc(id, { ...validation.doc, id, updatedAt: new Date().toISOString() });
+      if (!doc) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "canvas_not_found" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ doc }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/canvas/") && req.url?.endsWith("/pin") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = req.url.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const doc = updateCanvasDoc(id, { pinned: Boolean(payload.pinned), updatedAt: new Date().toISOString() });
+      if (!doc) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "canvas_not_found" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ doc }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/canvas/") && req.url?.endsWith("/export") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = req.url.split("/")[3];
+    const doc = id ? getCanvasDoc(id) : null;
+    if (!doc) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "canvas_not_found" }));
+      return;
+    }
+    const safeTitle = sanitizeMarkdown(doc.title);
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${safeTitle}</title></head><body><h1>${safeTitle}</h1><p>Export placeholder.</p></body></html>`;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ html }));
+    return;
+  }
+
+  if (req.url === "/api/canvas/render" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const validation = validateCanvasDoc(payload.doc ?? payload);
+      if (!validation.ok || !validation.doc) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid_canvas", details: validation.errors, correlationId }));
+        return;
+      }
+      const now = new Date().toISOString();
+      const doc = upsertCanvasDoc({ ...validation.doc, updatedAt: now });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: now,
+        actor: { kind: "agent", id: payload.actorId ?? "agent:main" },
+        action: "canvas.rendered",
+        target: doc.id,
+        correlationId,
+        meta: { sourceKind: doc.source.kind, sourceId: doc.source.id },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ doc, correlationId }));
+    });
     return;
   }
 
@@ -329,6 +457,7 @@ const server = http.createServer(async (req, res) => {
       });
       const route = matchRoute(envelope, listRoutes());
       let inboxItem = null;
+      let canvasDoc = null;
       if (route) {
         inboxItem = createInboxItem({
           envelopeId: envelope.id,
@@ -349,6 +478,59 @@ const server = http.createServer(async (req, res) => {
           correlationId,
           meta: { routeId: route.id, agentId: route.targetAgentId },
         });
+
+        const taskBrief = {
+          schemaVersion: 1,
+          title: "Task Brief",
+          pinned: false,
+          source: { kind: "channel", id: `telegram:${sender}` },
+          blocks: [
+            {
+              type: "notice",
+              data: { variant: "info", title: "Summary", body: envelope.text.slice(0, 240) || "New inbound message." },
+              meta: { id: "block:notice", order: 1, status: "new" },
+            },
+            {
+              type: "checklist",
+              data: {
+                items: [
+                  { id: "step-1", text: "Review message", checked: true },
+                  { id: "step-2", text: "Draft response", checked: false },
+                  { id: "step-3", text: "Confirm next steps", checked: false },
+                ],
+              },
+              meta: { id: "block:checklist", order: 2, title: "Steps", actions: [] },
+            },
+            {
+              type: "table",
+              data: {
+                columns: [
+                  { key: "field", label: "Field" },
+                  { key: "value", label: "Value" },
+                ],
+                rows: [
+                  { id: "row-1", field: "Channel", value: "Telegram" },
+                  { id: "row-2", field: "Chat", value: envelope.chatId },
+                ],
+              },
+              meta: { id: "block:table", order: 3, title: "Key data", density: "compact" },
+            },
+          ],
+        };
+        const validation = validateCanvasDoc(taskBrief);
+        if (validation.ok && validation.doc) {
+          const now = new Date().toISOString();
+          canvasDoc = upsertCanvasDoc({ ...validation.doc, updatedAt: now, createdAt: now });
+          writeAuditEvent({
+            id: crypto.randomUUID(),
+            at: now,
+            actor: { kind: "agent", id: route.targetAgentId ?? "agent:main" },
+            action: "canvas.rendered",
+            target: canvasDoc.id,
+            correlationId,
+            meta: { sourceKind: canvasDoc.source.kind, sourceId: canvasDoc.source.id },
+          });
+        }
       } else {
         inboxItem = createInboxItem({
           envelopeId: envelope.id,
@@ -370,7 +552,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ envelope, routeMatched: Boolean(route), inboxItem, correlationId }));
+      res.end(JSON.stringify({ envelope, routeMatched: Boolean(route), inboxItem, correlationId, canvasDoc }));
     });
     return;
   }
@@ -722,22 +904,43 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.url === "/" || req.url === "/index.html") {
+  if (reqPath === "/" || reqPath === "/index.html") {
     const filePath = path.join(process.cwd(), "ui", "public", "index.html");
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end(fs.readFileSync(filePath, "utf8"));
     return;
   }
 
-  if (req.url === "/app.js") {
+  if (reqPath === "/canvas" || reqPath === "/canvas.html") {
+    const filePath = path.join(process.cwd(), "ui", "public", "canvas.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/app.js") {
     const filePath = path.join(process.cwd(), "ui", "public", "app.js");
     res.writeHead(200, { "Content-Type": "application/javascript" });
     res.end(fs.readFileSync(filePath, "utf8"));
     return;
   }
 
-  if (req.url === "/app.css") {
+  if (reqPath === "/canvas.js") {
+    const filePath = path.join(process.cwd(), "ui", "public", "canvas.js");
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/app.css") {
     const filePath = path.join(process.cwd(), "ui", "public", "app.css");
+    res.writeHead(200, { "Content-Type": "text/css" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/canvas.css") {
+    const filePath = path.join(process.cwd(), "ui", "public", "canvas.css");
     res.writeHead(200, { "Content-Type": "text/css" });
     res.end(fs.readFileSync(filePath, "utf8"));
     return;

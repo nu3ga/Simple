@@ -10,6 +10,10 @@
 - [Channels overview](./channels/index.md)
 - [Telegram](./channels/telegram.md)
 
+## Canvas
+- [Overview](./canvas/overview.md)
+- [Blocks](./canvas/blocks.md)
+
 ## Security
 - [Permissions](./security/permissions.md)
 - [Audit log](./security/audit.md)
@@ -18,6 +22,7 @@
 - [Gateway](./troubleshooting/gateway.md)
 - [Permissions](./troubleshooting/permissions.md)
 - [Channels](./troubleshooting/channels.md)
+- [Canvas](./troubleshooting/canvas.md)
 
 ## Reference
 - [Project Bible](../PROJECT_BIBLE.md)

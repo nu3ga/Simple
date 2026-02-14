@@ -56,3 +56,4 @@
 7. Write docs: Channels + Troubleshooting
 8. Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)
 9. Channels thin slice: Telegram integration + routing + inbox + audit events
+10. Canvas v1: safe blocks + render protocol + UI + export placeholder

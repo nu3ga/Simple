@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Canvas</title>
+    <link rel="stylesheet" href="/canvas.css" />
+  </head>
+  <body>
+    <div class="canvasShell">
+      <aside class="canvasSidebar">
+        <div class="sidebarHeader">
+          <h2>Canvas</h2>
+          <div class="sidebarMeta">Agent Workspace</div>
+        </div>
+        <div class="sidebarSection">
+          <h3>Pinned</h3>
+          <div id="canvasPinned"></div>
+        </div>
+        <div class="sidebarSection">
+          <h3>Recent canvases</h3>
+          <div id="canvasRecent"></div>
+        </div>
+      </aside>
+      <main class="canvasMain">
+        <div class="canvasTopbar">
+          <div>
+            <div id="canvasTitle" class="canvasTitle">No canvas selected</div>
+            <div id="canvasMeta" class="canvasMeta">—</div>
+          </div>
+          <div class="canvasActions">
+            <button id="canvasPin">Pin</button>
+            <button id="canvasExport">Export</button>
+            <button id="canvasShare">Share</button>
+          </div>
+        </div>
+        <div id="canvasEmpty" class="canvasEmpty">
+          <h3>No canvases yet</h3>
+          <p>Send a Telegram message to generate a Task Brief, or create a sample canvas.</p>
+          <button id="canvasSample">Generate sample canvas</button>
+        </div>
+        <div id="canvasRenderer" class="canvasRenderer"></div>
+      </main>
+    </div>
+    <script src="/canvas.js"></script>
+  </body>
+</html>

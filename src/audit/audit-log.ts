@@ -73,6 +73,7 @@ function buildSummary(event: AuditEvent): string {
   if (event.action === "channels.mock_inbound") return "Mock inbound message";
   if (event.action === "routes.matched") return "Route matched";
   if (event.action === "routes.unmatched") return "Route unmatched";
+  if (event.action === "canvas.rendered") return "Canvas rendered";
   return event.action;
 }
 
