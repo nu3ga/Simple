@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import { readJsonFile, writeJsonFile } from "../utils/fs.js";
 import { resolveSkillsStorePath } from "../config/paths.js";
-import { PermissionGrant, PermissionStoreData, PermissionSubject, PermissionScope } from "./types.js";
+import { PermissionGrant, PermissionStoreData, PermissionSubject, PermissionScope, PermissionRequest, PermissionPolicy } from "./types.js";
 
 const storePath = resolveSkillsStorePath();
 
 function readStore(): PermissionStoreData {
   const data = readJsonFile<{ permissions?: PermissionStoreData }>(storePath, {} as { permissions?: PermissionStoreData });
-  return data.permissions ?? { grants: [] };
+  return data.permissions ?? { grants: [], requests: [], policies: [] };
 }
 
 function writeStore(permissions: PermissionStoreData) {
@@ -17,6 +17,14 @@ function writeStore(permissions: PermissionStoreData) {
 
 export function listPermissionGrants(): PermissionGrant[] {
   return readStore().grants;
+}
+
+export function listPermissionRequests(): PermissionRequest[] {
+  return readStore().requests;
+}
+
+export function listPermissionPolicies(): PermissionPolicy[] {
+  return readStore().policies;
 }
 
 export function createPermissionGrant(input: {
@@ -43,6 +51,47 @@ export function createPermissionGrant(input: {
   return grant;
 }
 
+export function createPermissionRequest(input: {
+  subject: PermissionSubject;
+  scopes: PermissionScope[];
+  action: string;
+  rationale: string;
+  correlationId?: string;
+}): PermissionRequest {
+  const now = new Date().toISOString();
+  const request: PermissionRequest = {
+    id: `request:${crypto.randomUUID()}`,
+    subject: input.subject,
+    scopes: input.scopes,
+    action: input.action,
+    rationale: input.rationale,
+    status: "pending",
+    correlationId: input.correlationId,
+    createdAt: now,
+  };
+  const store = readStore();
+  store.requests.unshift(request);
+  writeStore(store);
+  return request;
+}
+
+export function updatePermissionRequestStatus(requestId: string, status: PermissionRequest["status"]) {
+  const store = readStore();
+  const request = store.requests.find((r) => r.id === requestId);
+  if (!request) return null;
+  request.status = status;
+  writeStore(store);
+  return request;
+}
+
+export function upsertPolicy(policy: PermissionPolicy) {
+  const store = readStore();
+  store.policies = store.policies.filter((p) => p.id !== policy.id);
+  store.policies.unshift(policy);
+  writeStore(store);
+  return policy;
+}
+
 export function consumePermissionGrant(grantId: string): PermissionGrant | null {
   const store = readStore();
   const grant = store.grants.find((g) => g.id === grantId);
@@ -56,6 +105,12 @@ export function consumePermissionGrant(grantId: string): PermissionGrant | null 
   }
   writeStore(store);
   return grant;
+}
+
+export function removePermissionRequest(requestId: string) {
+  const store = readStore();
+  store.requests = store.requests.filter((r) => r.id !== requestId);
+  writeStore(store);
 }
 
 export function removePermissionGrant(grantId: string) {

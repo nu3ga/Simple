@@ -70,7 +70,22 @@
       </section>
 
       <section class="card">
+        <h2>Permissions</h2>
+        <div class="row">
+          <button id="tabRequests">Requests</button>
+          <button id="tabGrants">Grants</button>
+          <button id="tabDenied">Denied</button>
+        </div>
+        <div id="permissionsPanel"></div>
+      </section>
+
+      <section class="card">
         <h2>Audit</h2>
+        <div class="row">
+          <label>Trace ID</label>
+          <input id="auditTrace" placeholder="trace:..." />
+          <button id="auditFilter">Filter</button>
+        </div>
         <pre id="audit"></pre>
       </section>
     </main>

@@ -4,12 +4,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const port = 19003;
+const port = 20000 + Math.floor(Math.random() * 10000);
 const token = 'skill-token';
 
 let proc: ReturnType<typeof spawn>;
 let stateDir: string;
 let skillDir: string;
+
+async function waitForHealth() {
+  for (let i = 0; i < 20; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('gateway_not_ready');
+}
 
 test.beforeAll(async () => {
   stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-e2e-'));
@@ -21,7 +32,8 @@ test.beforeAll(async () => {
       description: 'Skill used for E2E',
       scopes: [
         { scope: 'fs.read', rationale: 'Reads files', risk: 'low' },
-        { scope: 'net.http', rationale: 'Calls APIs', risk: 'medium' },
+        { scope: 'net.connect', rationale: 'Calls APIs', risk: 'medium' },
+        { scope: 'exec.run', rationale: 'Runs commands', risk: 'high' },
       ],
     }),
   );
@@ -36,7 +48,7 @@ test.beforeAll(async () => {
     },
     stdio: 'ignore',
   });
-  await new Promise((r) => setTimeout(r, 800));
+  await waitForHealth();
 });
 
 test.afterAll(async () => {
@@ -54,8 +66,13 @@ test('scan -> permissions -> sandbox -> install -> disable/remove -> audit', asy
   await page.click('#scanSkill');
 
   await expect(page.locator('#riskCard')).toContainText('Security check');
-  await expect(page.locator('#permissionPrompt')).toContainText('Review permissions');
+  await expect(page.locator('#permissionPrompt')).toContainText('Permission request');
+  await expect(page.locator('#effectivePolicy')).toContainText('Effective access');
 
+  await page.check('input[data-scope="exec.run"]');
+  await expect(page.locator('#highImpactConfirm')).toContainText('high-impact');
+  await page.check('#highConfirm');
+  await expect(page.locator('#effectiveResult')).toContainText('Allowed');
   await page.click('#grantAllow');
   await page.selectOption('#sandbox', 'strict');
   await page.click('#installSkill');

@@ -5,7 +5,17 @@ import { approvePairingRequest, createPairingRequest, listPairingRequests } from
 import { getRecentAuditEvents, writeAuditEvent } from "../audit/audit-log.js";
 import { scanLocalSkill } from "../skills/scan.js";
 import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
-import { createPermissionGrant, listPermissionGrants, consumePermissionGrant, removePermissionGrant } from "../permissions/store.js";
+import {
+  createPermissionGrant,
+  listPermissionGrants,
+  consumePermissionGrant,
+  removePermissionGrant,
+  createPermissionRequest,
+  listPermissionRequests,
+  updatePermissionRequestStatus,
+  listPermissionPolicies,
+} from "../permissions/store.js";
+import { resolveEffectivePolicy } from "../permissions/resolve.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -97,8 +107,47 @@ const server = http.createServer(async (req, res) => {
   if (req.url === "/api/permissions" && req.method === "GET") {
     if (!requireAuth(req, res)) return;
     const grants = listPermissionGrants();
+    const requests = listPermissionRequests();
+    const policies = listPermissionPolicies();
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ grants }));
+    res.end(JSON.stringify({ grants, requests, policies }));
+    return;
+  }
+
+  if (req.url === "/api/permissions/requests" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const requests = listPermissionRequests();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ requests }));
+    return;
+  }
+
+  if (req.url === "/api/permissions/request" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const request = createPermissionRequest({
+        subject: payload.subject,
+        scopes: payload.scopes ?? [],
+        action: payload.action ?? "unknown",
+        rationale: payload.rationale ?? "",
+        correlationId,
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "permissions.requested",
+        target: payload.subject?.kind === "skill" ? `${payload.subject.skillId}@${payload.subject.version}` : payload.subject?.kind,
+        correlationId,
+        meta: { action: payload.action },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ request, correlationId }));
+    });
     return;
   }
 
@@ -108,6 +157,7 @@ const server = http.createServer(async (req, res) => {
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
       const grant = createPermissionGrant({
         subject: payload.subject,
         decision: payload.decision,
@@ -115,17 +165,20 @@ const server = http.createServer(async (req, res) => {
         expiresAt: payload.expiresAt ?? null,
         allowOnce: payload.decision === "allow_once",
       });
+      if (payload.requestId) {
+        updatePermissionRequestStatus(payload.requestId, payload.decision === "deny" ? "denied" : "allowed");
+      }
       writeAuditEvent({
         id: crypto.randomUUID(),
         at: new Date().toISOString(),
         actor: { kind: "user", id: payload.actorId ?? "user:local" },
         action: payload.decision === "deny" ? "permissions.deny" : "permissions.grant",
         target: payload.subject?.kind === "skill" ? `${payload.subject.skillId}@${payload.subject.version}` : payload.subject?.kind,
-        correlationId: payload.correlationId,
+        correlationId,
         meta: { decision: payload.decision },
       });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ grant, correlationId: payload.correlationId }));
+      res.end(JSON.stringify({ grant, correlationId }));
     });
     return;
   }
@@ -164,6 +217,13 @@ const server = http.createServer(async (req, res) => {
             scan: scan.scan,
           },
         );
+        const request = createPermissionRequest({
+          subject: { kind: "skill", skillId: scan.skillId, version: scan.version },
+          scopes: scan.manifest.scopes ?? [],
+          action: "Install skill",
+          rationale: "Install skill",
+          correlationId,
+        });
         writeAuditEvent({
           id: crypto.randomUUID(),
           at: new Date().toISOString(),
@@ -179,7 +239,7 @@ const server = http.createServer(async (req, res) => {
           },
         });
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ scan, correlationId }));
+        res.end(JSON.stringify({ scan, request, correlationId }));
       } catch (err: any) {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: err?.message ?? "scan_failed", correlationId }));

@@ -9,7 +9,12 @@ const storePath = resolveSkillsStorePath();
 type RootStore = SkillStoreData & { permissions?: PermissionStoreData };
 
 function readStore(): RootStore {
-  return readJsonFile<RootStore>(storePath, { skills: [], versions: [], installs: [], permissions: { grants: [] } });
+  return readJsonFile<RootStore>(storePath, {
+    skills: [],
+    versions: [],
+    installs: [],
+    permissions: { grants: [], requests: [], policies: [] },
+  });
 }
 
 function writeStore(store: RootStore) {

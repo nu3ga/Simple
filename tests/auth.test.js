@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const port = 19002;
+const port = 20000 + Math.floor(Math.random() * 10000);
 const token = "auth-token";
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-test-"));
 

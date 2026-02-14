@@ -4,11 +4,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const port = 19001;
+const port = 20000 + Math.floor(Math.random() * 10000);
 const token = 'test-token';
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-e2e-'));
 
 let proc: ReturnType<typeof spawn>;
+
+async function waitForHealth() {
+  for (let i = 0; i < 20; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error('gateway_not_ready');
+}
 
 test.beforeAll(async () => {
   proc = spawn('node', ['--import', 'tsx', 'src/gateway/server.ts'], {
@@ -21,7 +32,7 @@ test.beforeAll(async () => {
     },
     stdio: 'ignore',
   });
-  await new Promise((r) => setTimeout(r, 500));
+  await waitForHealth();
 });
 
 test.afterAll(async () => {
@@ -43,11 +54,8 @@ test('offline -> online -> unauthorized -> pairing approve', async ({ page }) =>
     },
     stdio: 'ignore',
   });
-  await new Promise((r) => setTimeout(r, 1200));
-  await page.goto('http://127.0.0.1:19001/').catch(async () => {
-    await new Promise((r) => setTimeout(r, 600));
-    await page.goto('http://127.0.0.1:19001/');
-  });
+  await waitForHealth();
+  await page.goto(`http://127.0.0.1:${port}/`);
   await page.waitForSelector('#check');
   await page.fill('#token', token);
   await expect(page.locator('#token')).toHaveValue(token);

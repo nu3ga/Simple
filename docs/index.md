@@ -12,6 +12,10 @@
 
 ## Troubleshooting
 - [Gateway](./troubleshooting/gateway.md)
+- [Permissions](./troubleshooting/permissions.md)
+
+## Reference
+- [Project Bible](../PROJECT_BIBLE.md)
 
 > Placeholder scaffolding created during Phase 1 kickoff.
 

@@ -21,14 +21,22 @@ const installSkillBtn = document.getElementById('installSkill');
 const disableSkillBtn = document.getElementById('disableSkill');
 const removeSkillBtn = document.getElementById('removeSkill');
 const skillsListEl = document.getElementById('skillsList');
+const permissionsPanel = document.getElementById('permissionsPanel');
+const tabRequests = document.getElementById('tabRequests');
+const tabGrants = document.getElementById('tabGrants');
+const tabDenied = document.getElementById('tabDenied');
+const auditTrace = document.getElementById('auditTrace');
+const auditFilterBtn = document.getElementById('auditFilter');
 
 const state = {
   status: 'offline',
   pairing: 'idle',
   scan: null,
+  request: null,
   correlationId: null,
   grant: null,
   install: null,
+  permissions: null,
 };
 
 function setStatus(text, cls) {
@@ -149,8 +157,42 @@ async function refreshAudit() {
     const res = await api('/audit/recent');
     if (!res.ok) return;
     const data = await res.json();
-    auditEl.textContent = JSON.stringify(data.events, null, 2);
+    const trace = auditTrace.value.trim();
+    const events = trace ? data.events.filter((e) => e.correlationId === trace) : data.events;
+    auditEl.textContent = JSON.stringify(events, null, 2);
   } catch {}
+}
+
+function resolveEffectivePolicyPreview(selectedScopes = []) {
+  const policies = state.permissions?.policies || [];
+  const pickPolicy = (kind) =>
+    policies.find((p) => p.subject.kind === kind && (p.scopes || []).some((s) => selectedScopes.includes(s.scope)));
+
+  const workspace = pickPolicy('workspace');
+  const agent = pickPolicy('agent');
+  const skill = pickPolicy('skill');
+
+  const result = workspace?.decision || agent?.decision || skill?.decision || 'none';
+  const reason = workspace
+    ? workspace.decision === 'deny'
+      ? 'Blocked by workspace policy.'
+      : 'Allowed by workspace policy.'
+    : agent
+      ? agent.decision === 'deny'
+        ? 'Blocked by agent policy.'
+        : 'Allowed by agent policy.'
+      : skill
+        ? skill.decision === 'deny'
+          ? 'Blocked by skill policy.'
+          : 'Allowed by skill policy.'
+        : 'No explicit policy found — using safe default.';
+  return {
+    result,
+    reason,
+    workspace: workspace?.decision || 'Not set',
+    agent: agent?.decision || 'Not set',
+    skill: skill?.decision || 'Not set',
+  };
 }
 
 function renderRiskCard(scan) {
@@ -217,22 +259,49 @@ function renderRiskCard(scan) {
   `;
 }
 
-function renderPermissionPrompt(scan) {
+function renderPermissionPrompt(scan, request) {
   if (!scan) {
     permissionPromptEl.innerHTML = '';
     return;
   }
   const scopes = scan.manifest?.scopes || [];
+  const scopeRows = scopes
+    .map(
+      (s) => `
+        <label>
+          <input type="checkbox" class="scopeToggle" data-scope="${s.scope}" data-risk="${s.risk}" ${s.risk === 'high' ? '' : 'checked'} />
+          <strong>${s.scope}</strong> <em>${s.risk === 'high' ? 'High impact' : s.risk}</em>
+          <div><small>Requested for: ${s.rationale}</small></div>
+        </label>
+      `,
+    )
+    .join('');
+
+  const selectedScopes = scopes.map((s) => s.scope);
+  const effective = resolveEffectivePolicyPreview(selectedScopes);
   permissionPromptEl.innerHTML = `
-    <h3>Review permissions</h3>
-    <p>You’re in control: nothing runs until you approve.</p>
-    <ul>
-      ${scopes
-        .map(
-          (s) => `<li><strong>${s.scope}</strong> — ${s.rationale} <em>(${s.risk} risk)</em></li>`,
-        )
-        .join('')}
-    </ul>
+    <h3>Permission request</h3>
+    <p>Review what this action needs. Nothing runs until you approve.</p>
+    <div><strong>Requested by:</strong> ${scan.manifest?.name} ${scan.version}</div>
+    <div><small>Hash: ${scan.contentHash} • Trace: ${state.correlationId}</small></div>
+    <details>
+      <summary>Why this is needed</summary>
+      <p>${request?.rationale || 'Requested for install'}</p>
+      <small>Action: ${request?.action || 'Install skill'}</small>
+    </details>
+    <h4>Scopes</h4>
+    ${scopeRows}
+    <div id="highImpactConfirm"></div>
+    <div id="effectivePolicy">
+      <h4>Effective access</h4>
+      <div id="effectiveResult" class="status">${effective.result === 'none' ? 'Denied' : 'Allowed'}</div>
+      <div id="effectiveSubline"><small>No expiry — revoke anytime</small></div>
+      <div id="effectiveReason"><small>${effective.reason}</small></div>
+      <div><small>Workspace policy: ${effective.workspace} • Agent policy: ${effective.agent} • Skill policy: ${effective.skill}</small></div>
+      <div><small><a href="#" id="viewAudit">View in Audit</a></small></div>
+      <small>Resolved using precedence: Workspace → Agent → Skill.</small>
+    </div>
+    <h4>Access duration</h4>
     <label>Expiry (optional ISO)</label>
     <input id="permissionExpiry" placeholder="2026-02-15T01:35:00Z" />
     <label><input type="checkbox" id="allowOnce" /> Allow once</label>
@@ -241,6 +310,7 @@ function renderPermissionPrompt(scan) {
       <button id="grantAllowOnce">Allow once</button>
       <button id="grantDeny">Deny</button>
     </div>
+    <small>Your decision is recorded in the Audit log.</small>
   `;
 }
 
@@ -258,21 +328,102 @@ async function scanSkill() {
     return;
   }
   state.scan = data.scan;
+  state.request = data.request;
   state.correlationId = data.correlationId;
   scanResultEl.textContent = JSON.stringify(data.scan, null, 2);
   renderRiskCard(data.scan);
-  renderPermissionPrompt(data.scan);
+  renderPermissionPrompt(data.scan, data.request);
   bindPermissionActions();
+  await refreshPermissions();
+  const viewAudit = document.getElementById('viewAudit');
+  if (viewAudit) {
+    viewAudit.addEventListener('click', (e) => {
+      e.preventDefault();
+      auditTrace.value = state.correlationId || '';
+      refreshAudit();
+    });
+  }
 }
 
 function bindPermissionActions() {
   const allowBtn = document.getElementById('grantAllow');
   const allowOnceBtn = document.getElementById('grantAllowOnce');
   const denyBtn = document.getElementById('grantDeny');
+  const scopeToggles = Array.from(document.querySelectorAll('.scopeToggle'));
+  const expiryInput = document.getElementById('permissionExpiry');
+  const allowOnceInput = document.getElementById('allowOnce');
   if (!allowBtn || !allowOnceBtn || !denyBtn) return;
 
-  allowBtn.onclick = () => decidePermission('allow');
-  allowOnceBtn.onclick = () => decidePermission('allow_once');
+  function updateEffectiveAccess() {
+    const selected = scopeToggles.filter((el) => el.checked).map((el) => el.dataset.scope);
+    const effective = resolveEffectivePolicyPreview(selected);
+    const effectiveResult = document.getElementById('effectiveResult');
+    const effectiveSubline = document.getElementById('effectiveSubline');
+    const effectiveReason = document.getElementById('effectiveReason');
+    const allowOnceSelected = allowOnceInput?.checked ?? false;
+    const expiry = expiryInput?.value || null;
+
+    let result = 'Allowed';
+    let reason = effective.reason;
+    if (selected.length === 0) {
+      result = 'Denied';
+      reason = 'No explicit policy found — using safe default.';
+    } else if (effective.result === 'deny') {
+      result = 'Denied';
+    } else if (effective.result === 'allow_once' || allowOnceSelected) {
+      result = 'Allowed once';
+    }
+
+    if (effectiveResult) effectiveResult.textContent = result;
+    if (effectiveReason) effectiveReason.textContent = reason;
+    if (effectiveSubline) {
+      if (result === 'Allowed once') {
+        effectiveSubline.textContent = '1 use remaining';
+      } else if (result === 'Allowed' && expiry) {
+        effectiveSubline.textContent = `Expires ${expiry}`;
+      } else if (result === 'Allowed') {
+        effectiveSubline.textContent = 'No expiry — revoke anytime';
+      } else {
+        effectiveSubline.textContent = 'No expiry — revoke anytime';
+      }
+    }
+  }
+
+  function updateHighImpactConfirm() {
+    const highSelected = scopeToggles.some((el) => el.checked && el.dataset.risk === 'high');
+    const container = document.getElementById('highImpactConfirm');
+    if (!container) return;
+    if (highSelected) {
+      container.innerHTML = `
+        <label><input type="checkbox" id="highConfirm" /> I understand this grants high-impact access</label>
+      `;
+    } else {
+      container.innerHTML = '';
+    }
+    updateEffectiveAccess();
+  }
+
+  function canProceed() {
+    const highConfirm = document.getElementById('highConfirm');
+    if (highConfirm && !highConfirm.checked) return false;
+    return true;
+  }
+
+  scopeToggles.forEach((toggle) => {
+    toggle.addEventListener('change', updateHighImpactConfirm);
+  });
+  expiryInput?.addEventListener('input', updateEffectiveAccess);
+  allowOnceInput?.addEventListener('change', updateEffectiveAccess);
+  updateHighImpactConfirm();
+
+  allowBtn.onclick = () => {
+    if (!canProceed()) return;
+    decidePermission('allow');
+  };
+  allowOnceBtn.onclick = () => {
+    if (!canProceed()) return;
+    decidePermission('allow_once');
+  };
   denyBtn.onclick = () => decidePermission('deny');
 }
 
@@ -280,21 +431,28 @@ async function decidePermission(decision) {
   if (!state.scan) return;
   const expiry = document.getElementById('permissionExpiry')?.value || null;
   const allowOnce = document.getElementById('allowOnce')?.checked || false;
+  const selected = Array.from(document.querySelectorAll('.scopeToggle'))
+    .filter((el) => el.checked)
+    .map((el) => el.dataset.scope);
+  const scopes = (state.scan.manifest?.scopes || []).filter((s) => selected.includes(s.scope));
+
   const res = await api('/api/permissions/decide', {
     method: 'POST',
     body: JSON.stringify({
       subject: { kind: 'skill', skillId: state.scan.skillId, version: state.scan.version },
       decision,
-      scopes: state.scan.manifest?.scopes || [],
+      scopes,
       expiresAt: expiry || null,
       allowOnce,
       correlationId: state.correlationId,
       actorId: 'user:local',
+      requestId: state.request?.id,
     }),
   });
   const data = await res.json();
   state.grant = data.grant;
   state.correlationId = data.correlationId;
+  await refreshPermissions();
 }
 
 async function installSkill() {
@@ -359,6 +517,44 @@ async function refreshSkills() {
   } catch {}
 }
 
+function renderPermissionsTab(tab, data) {
+  if (!permissionsPanel) return;
+  if (tab === 'requests') {
+    const rows = data.requests
+      .filter((r) => r.status === 'pending')
+      .map(
+        (r) => `<li>${r.subject.kind}: ${r.action} (${r.id})
+          <details><summary>Why this is needed</summary>${r.rationale} • ${r.action}</details>
+        </li>`,
+      )
+      .join('');
+    permissionsPanel.innerHTML = `<ul>${rows || '<li>No pending requests</li>'}</ul>`;
+  }
+  if (tab === 'grants') {
+    const rows = data.grants
+      .map((g) => `<li>${g.subject.kind}: ${g.decision} (${g.id})</li>`)
+      .join('');
+    permissionsPanel.innerHTML = `<ul>${rows || '<li>No grants</li>'}</ul>`;
+  }
+  if (tab === 'denied') {
+    const rows = data.requests
+      .filter((r) => r.status === 'denied')
+      .map((r) => `<li>${r.subject.kind}: denied (${r.id})</li>`)
+      .join('');
+    permissionsPanel.innerHTML = `<ul>${rows || '<li>No denied requests</li>'}</ul>`;
+  }
+}
+
+async function refreshPermissions(tab = 'requests') {
+  try {
+    const res = await api('/api/permissions');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.permissions = data;
+    renderPermissionsTab(tab, data);
+  } catch {}
+}
+
 checkBtn.addEventListener('click', refreshStatus);
 requestBtn.addEventListener('click', requestPairing);
 approveBtn.addEventListener('click', approvePairing);
@@ -367,7 +563,13 @@ installSkillBtn.addEventListener('click', installSkill);
 disableSkillBtn.addEventListener('click', disableSkill);
 removeSkillBtn.addEventListener('click', removeSkill);
 
+tabRequests.addEventListener('click', () => refreshPermissions('requests'));
+tabGrants.addEventListener('click', () => refreshPermissions('grants'));
+tabDenied.addEventListener('click', () => refreshPermissions('denied'));
+auditFilterBtn.addEventListener('click', refreshAudit);
+
 refreshStatus();
 refreshPairingList();
 refreshSkills();
+refreshPermissions();
 refreshAudit();
