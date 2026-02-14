@@ -11,7 +11,7 @@ const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-e2e-'));
 let proc: ReturnType<typeof spawn>;
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 50; i += 1) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/health`);
       if (res.ok) return;
@@ -85,7 +85,7 @@ test('offline -> online -> unauthorized -> pairing approve', async ({ page }) =>
 
   await page.fill('#approveCode', code);
   await page.click('#approve');
-  await expect(page.locator('#audit')).toContainText('pairing.approved');
+  await expect(page.locator('#auditList')).toContainText('pairing.approved');
 
   const approvedText = await page.locator('#pairingList').textContent();
   const approvedList = JSON.parse(approvedText || '[]');

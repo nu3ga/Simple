@@ -2,7 +2,7 @@ import http from "node:http";
 import { WebSocketServer } from "ws";
 import { loadConfig, resolveGatewayBind, resolveGatewayPort, resolveGatewayToken } from "../config/config.js";
 import { approvePairingRequest, createPairingRequest, listPairingRequests } from "../pairing/store.js";
-import { getRecentAuditEvents, writeAuditEvent } from "../audit/audit-log.js";
+import { getRecentAuditEvents, writeAuditEvent, queryAuditEvents, getTraceEvents } from "../audit/audit-log.js";
 import { scanLocalSkill } from "../skills/scan.js";
 import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
 import {
@@ -357,6 +357,37 @@ const server = http.createServer(async (req, res) => {
     const events = getRecentAuditEvents(50);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ events }));
+    return;
+  }
+
+  if (req.url?.startsWith("/api/audit/trace") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const params = new URL(req.url, `http://${host}:${port}`).searchParams;
+    const correlationId = params.get("correlationId") ?? "";
+    const events = correlationId ? getTraceEvents(correlationId) : [];
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ events }));
+    return;
+  }
+
+  if (req.url?.startsWith("/api/audit") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const params = new URL(req.url, `http://${host}:${port}`).searchParams;
+    const data = queryAuditEvents({
+      q: params.get("q") ?? undefined,
+      actorKind: params.get("actorKind") ?? undefined,
+      actorId: params.get("actorId") ?? undefined,
+      actionPrefix: params.get("actionPrefix") ?? undefined,
+      target: params.get("target") ?? undefined,
+      riskLevel: params.get("riskLevel") ?? undefined,
+      from: params.get("from") ?? undefined,
+      to: params.get("to") ?? undefined,
+      cursor: params.get("cursor") ?? undefined,
+      limit: params.get("limit") ? Number.parseInt(params.get("limit") || "", 10) : undefined,
+      groupByTrace: params.get("groupByTrace") === "true",
+    });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(data));
     return;
   }
 

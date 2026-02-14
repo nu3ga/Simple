@@ -25,8 +25,15 @@ const permissionsPanel = document.getElementById('permissionsPanel');
 const tabRequests = document.getElementById('tabRequests');
 const tabGrants = document.getElementById('tabGrants');
 const tabDenied = document.getElementById('tabDenied');
-const auditTrace = document.getElementById('auditTrace');
-const auditFilterBtn = document.getElementById('auditFilter');
+const auditSearch = document.getElementById('auditSearch');
+const auditTime = document.getElementById('auditTime');
+const auditActor = document.getElementById('auditActor');
+const auditAction = document.getElementById('auditAction');
+const auditRisk = document.getElementById('auditRisk');
+const auditExport = document.getElementById('auditExport');
+const auditGroupTrace = document.getElementById('auditGroupTrace');
+const auditList = document.getElementById('auditList');
+const auditDrawer = document.getElementById('auditDrawer');
 
 const state = {
   status: 'offline',
@@ -37,6 +44,7 @@ const state = {
   grant: null,
   install: null,
   permissions: null,
+  audit: [],
 };
 
 function setStatus(text, cls) {
@@ -152,14 +160,83 @@ async function approvePairing() {
   }
 }
 
+function toRange(value) {
+  const now = Date.now();
+  if (value === '15m') return new Date(now - 15 * 60 * 1000).toISOString();
+  if (value === '1h') return new Date(now - 60 * 60 * 1000).toISOString();
+  if (value === '24h') return new Date(now - 24 * 60 * 60 * 1000).toISOString();
+  if (value === '7d') return new Date(now - 7 * 24 * 60 * 60 * 1000).toISOString();
+  return undefined;
+}
+
+async function fetchAudit() {
+  const params = new URLSearchParams();
+  const q = auditSearch.value.trim();
+  if (q) params.set('q', q);
+  const from = toRange(auditTime.value);
+  if (from) params.set('from', from);
+  if (auditActor.value) params.set('actorKind', auditActor.value);
+  if (auditAction.value.trim()) params.set('actionPrefix', auditAction.value.trim());
+  if (auditRisk.value) params.set('riskLevel', auditRisk.value);
+  if (auditGroupTrace.checked) params.set('groupByTrace', 'true');
+  const res = await api(`/api/audit?${params.toString()}`);
+  if (!res.ok) return { events: [] };
+  return res.json();
+}
+
+function renderAuditList(events) {
+  if (!auditList) return;
+  const rows = events
+    .map(
+      (e) => `
+        <div class="row">
+          <button class="auditRow" data-id="${e.id}" data-trace="${e.correlationId || ''}">
+            ${new Date(e.at).toLocaleString()} • ${e.action} • ${e.actor.kind}
+            • ${e.target || ''} • ${e.summary || ''} • Trace • ${e.traceCount || 1}
+          </button>
+        </div>
+      `,
+    )
+    .join('');
+  auditList.innerHTML = rows || '<div>No events</div>';
+}
+
+async function renderAuditDrawer(event) {
+  if (!auditDrawer) return;
+  if (!event) {
+    auditDrawer.innerHTML = '';
+    return;
+  }
+  const traceRes = event.correlationId ? await api(`/api/audit/trace?correlationId=${event.correlationId}`) : null;
+  const traceData = traceRes && traceRes.ok ? await traceRes.json() : { events: [] };
+  const timeline = traceData.events
+    .map((e) => `<li>${new Date(e.at).toLocaleTimeString()} • ${e.action}</li>`)
+    .join('');
+  const riskChip = event.meta?.riskLevel === 'high' ? '<span class="status">High impact</span>' : '';
+  auditDrawer.innerHTML = `
+    <h3>Audit detail</h3>
+    ${riskChip}
+    <div><strong>Action:</strong> ${event.action}</div>
+    <div><strong>Actor:</strong> ${event.actor.kind} (${event.actor.id})</div>
+    <div><strong>Target:</strong> ${event.target || '—'}</div>
+    <div><strong>Trace:</strong> ${event.correlationId || '—'} <button id="copyTrace">Copy</button></div>
+    <div><strong>Summary:</strong> ${event.summary || ''}</div>
+    <pre>${JSON.stringify(event.meta || {}, null, 2)}</pre>
+    <h4>Trace timeline</h4>
+    <ul>${timeline || '<li>No trace events</li>'}</ul>
+    <div><small>Jump to: Skill • PermissionGrant • Install • Pairing</small></div>
+  `;
+  const copyBtn = document.getElementById('copyTrace');
+  if (copyBtn && event.correlationId) {
+    copyBtn.addEventListener('click', () => navigator.clipboard?.writeText(event.correlationId));
+  }
+}
+
 async function refreshAudit() {
   try {
-    const res = await api('/audit/recent');
-    if (!res.ok) return;
-    const data = await res.json();
-    const trace = auditTrace.value.trim();
-    const events = trace ? data.events.filter((e) => e.correlationId === trace) : data.events;
-    auditEl.textContent = JSON.stringify(events, null, 2);
+    const data = await fetchAudit();
+    state.audit = data.events;
+    renderAuditList(data.events);
   } catch {}
 }
 
@@ -339,7 +416,7 @@ async function scanSkill() {
   if (viewAudit) {
     viewAudit.addEventListener('click', (e) => {
       e.preventDefault();
-      auditTrace.value = state.correlationId || '';
+      auditSearch.value = state.correlationId || '';
       refreshAudit();
     });
   }
@@ -566,7 +643,32 @@ removeSkillBtn.addEventListener('click', removeSkill);
 tabRequests.addEventListener('click', () => refreshPermissions('requests'));
 tabGrants.addEventListener('click', () => refreshPermissions('grants'));
 tabDenied.addEventListener('click', () => refreshPermissions('denied'));
-auditFilterBtn.addEventListener('click', refreshAudit);
+auditSearch.addEventListener('input', refreshAudit);
+auditTime.addEventListener('change', refreshAudit);
+auditActor.addEventListener('change', refreshAudit);
+auditAction.addEventListener('input', refreshAudit);
+auditRisk.addEventListener('change', refreshAudit);
+auditGroupTrace.addEventListener('change', refreshAudit);
+auditExport.addEventListener('click', async () => {
+  const data = await fetchAudit();
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
+  const blob = new Blob([JSON.stringify(data.events, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `audit_${stamp}_filtered.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+auditList.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.auditRow');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  const event = state.audit.find((ev) => ev.id === id);
+  await renderAuditDrawer(event);
+});
 
 refreshStatus();
 refreshPairingList();

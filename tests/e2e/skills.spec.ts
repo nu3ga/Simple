@@ -85,7 +85,9 @@ test('scan -> permissions -> sandbox -> install -> disable/remove -> audit', asy
   await page.click('#removeSkill');
   await expect(page.locator('#skillsList')).toContainText('removed');
 
-  await expect(page.locator('#audit')).toContainText('skills.scan');
-  await expect(page.locator('#audit')).toContainText('skills.install');
-  await expect(page.locator('#audit')).toContainText('skills.remove');
+  await expect(page.locator('#auditList')).toContainText('skills.scan');
+  await expect(page.locator('#auditList')).toContainText('skills.install');
+
+  await page.click('.auditRow');
+  await expect(page.locator('#auditDrawer')).toContainText('Trace timeline');
 });

@@ -82,11 +82,35 @@
       <section class="card">
         <h2>Audit</h2>
         <div class="row">
-          <label>Trace ID</label>
-          <input id="auditTrace" placeholder="trace:..." />
-          <button id="auditFilter">Filter</button>
+          <input id="auditSearch" placeholder="Search action/target/text" />
+          <select id="auditTime">
+            <option value="15m">Last 15m</option>
+            <option value="1h">Last 1h</option>
+            <option value="24h" selected>Last 24h</option>
+            <option value="7d">Last 7d</option>
+            <option value="custom">Custom</option>
+          </select>
+          <select id="auditActor">
+            <option value="">Actor: All</option>
+            <option value="user">User</option>
+            <option value="system">System</option>
+            <option value="agent">Agent</option>
+            <option value="skill">Skill</option>
+          </select>
+          <input id="auditAction" placeholder="Action prefix (skills.)" />
+          <select id="auditRisk">
+            <option value="">Risk: All</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+          <button id="auditExport">Export JSON</button>
         </div>
-        <pre id="audit"></pre>
+        <div class="row">
+          <label><input type="checkbox" id="auditGroupTrace" /> Group by Trace</label>
+        </div>
+        <div id="auditList"></div>
+        <div id="auditDrawer" class="card nested"></div>
       </section>
     </main>
     <script src="/app.js"></script>
