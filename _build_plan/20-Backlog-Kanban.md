@@ -3,6 +3,7 @@
 ## Inbox
 1. Implement Permissions UI (request/approve/deny)
 2. Implement Audit UI page (view + filters)
+3. Inline trace expansion (experimental) — consider compact 2–3 event peek; only if virtualization + focus remain clean
 4. Implement Permissions enforcement model + policy storage
 5. Implement Skills screen (prototype fidelity)
 6. Implement Security Center screen (prototype fidelity)

@@ -23,6 +23,9 @@ Permissions precedence: **workspace policy > agent policy > skill policy**. High
 - Typecheck: `npm run build`
 - E2E (Playwright): `npm run test:e2e`
 
+## Tooling / Optional integrations
+- `memory_search` requires external API keys; not required for build/test; never block CI.
+
 ## Key docs (top 10)
 1. `_build_plan/01-Parity-Matrix.md`
 2. `_build_plan/01A-Docs-Parity-Matrix.md`

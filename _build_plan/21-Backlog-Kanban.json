@@ -2,6 +2,7 @@
   "inbox": [
     "Implement Permissions UI (request/approve/deny)",
     "Implement Audit UI page (view + filters)",
+    "Inline trace expansion (experimental) — consider compact 2–3 event peek; only if virtualization + focus remain clean",
     "Implement Permissions enforcement model + policy storage",
     "Implement Skills screen (prototype fidelity)",
     "Implement Security Center screen (prototype fidelity)",

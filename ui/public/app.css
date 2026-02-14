@@ -25,9 +25,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, .auditRow:focus
   color: inherit;
   display: grid;
   gap: 6px;
+  cursor: pointer;
 }
 
 .auditRow:hover { border-color: #334155; }
+
+.auditRowActions { display: flex; justify-content: flex-end; }
+
+.auditRowButton {
+  background: transparent;
+  border: 1px solid #334155;
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+}
 
 .auditRowMain { display: flex; flex-wrap: wrap; gap: 8px; font-weight: 600; }
 .auditRowMeta { display: flex; flex-wrap: wrap; gap: 8px; color: #94a3b8; font-size: 0.85rem; }

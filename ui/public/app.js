@@ -188,11 +188,11 @@ function renderAuditList(events) {
   if (!auditList) return;
   const rows = events
     .map((e) => {
-      const traceLabel = e.correlationId ? `Trace • ${e.traceCount || 1} events` : '';
+      const traceLabel = e.correlationId ? `Trace • ${e.traceCount || 1} events (filtered)` : '';
       const summary = e.summary || '';
       const actionLabel = `${e.action} ${e.actor.kind} ${e.target || ''}`.trim();
       return `
-        <button class="auditRow" data-id="${e.id}" data-trace="${e.correlationId || ''}" role="listitem" type="button" aria-label="${actionLabel}">
+        <div class="auditRow" data-id="${e.id}" data-trace="${e.correlationId || ''}" role="listitem" tabindex="0" aria-label="${actionLabel}">
           <div class="auditRowMain">
             <span>${new Date(e.at).toLocaleString()}</span>
             <span>${e.action}</span>
@@ -200,10 +200,13 @@ function renderAuditList(events) {
           <div class="auditRowMeta">
             <span>${e.actor.kind}</span>
             <span>${e.target || '—'}</span>
-            ${traceLabel ? `<span class="chip">${traceLabel}</span>` : ''}
+            ${traceLabel ? `<span class="chip" title="Count reflects current filters and time range.">${traceLabel}</span>` : ''}
           </div>
           ${summary ? `<div class="auditRowSummary">${summary}</div>` : ''}
-        </button>
+          <div class="auditRowActions">
+            <button class="auditRowButton" type="button">View timeline</button>
+          </div>
+        </div>
       `;
     })
     .join('');
@@ -754,9 +757,9 @@ function openAuditFromRow(btn) {
 }
 
 auditList.addEventListener('click', (e) => {
-  const btn = e.target.closest('.auditRow');
-  if (!btn) return;
-  openAuditFromRow(btn);
+  const row = e.target.closest('.auditRow');
+  if (!row) return;
+  openAuditFromRow(row);
 });
 
 auditList.addEventListener('keydown', (e) => {
@@ -779,6 +782,10 @@ auditList.addEventListener('keydown', (e) => {
   if (e.key === 'End') {
     e.preventDefault();
     rows[rows.length - 1]?.focus();
+  }
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openAuditFromRow(active);
   }
 });
 
