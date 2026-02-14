@@ -27,3 +27,37 @@ test("audit query filters and paginates", () => {
   assert.equal(page.events.length, 1);
   assert.ok(page.nextCursor);
 });
+
+test("audit groups by trace using newest event", () => {
+  const now = Date.now();
+  const events = [
+    {
+      id: "1",
+      at: new Date(now - 2000).toISOString(),
+      actor: { kind: "system", id: "system" },
+      action: "skills.scan",
+      target: "skill:a",
+      correlationId: "trace:1",
+    },
+    {
+      id: "2",
+      at: new Date(now).toISOString(),
+      actor: { kind: "user", id: "user:local" },
+      action: "skills.install",
+      target: "skill:a",
+      correlationId: "trace:1",
+    },
+    {
+      id: "3",
+      at: new Date(now - 4000).toISOString(),
+      actor: { kind: "system", id: "system" },
+      action: "pairing.requested",
+      target: "slack:demo",
+      correlationId: "trace:2",
+    },
+  ];
+  setupAudit(events);
+  const page = queryAuditEvents({ groupByTrace: true });
+  assert.equal(page.events[0].action, "skills.install");
+  assert.equal(page.events[0].traceCount, 2);
+});

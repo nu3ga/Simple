@@ -21,6 +21,14 @@ async function waitForHealth() {
   throw new Error('gateway_not_ready');
 }
 
+async function stopGateway() {
+  if (!proc) return;
+  await new Promise((resolve) => {
+    proc.once('exit', resolve);
+    proc.kill();
+  });
+}
+
 test.beforeAll(async () => {
   proc = spawn('node', ['--import', 'tsx', 'src/gateway/server.ts'], {
     cwd: process.cwd(),
@@ -36,11 +44,11 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  proc.kill();
+  await stopGateway();
 });
 
 test('offline -> online -> unauthorized -> pairing approve', async ({ page }) => {
-  proc.kill();
+  await stopGateway();
   await page.setContent('<div id="status">Gateway offline</div>', { waitUntil: 'load' });
   await expect(page.locator('#status')).toContainText('offline');
 

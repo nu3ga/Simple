@@ -187,48 +187,132 @@ async function fetchAudit() {
 function renderAuditList(events) {
   if (!auditList) return;
   const rows = events
-    .map(
-      (e) => `
-        <div class="row">
-          <button class="auditRow" data-id="${e.id}" data-trace="${e.correlationId || ''}">
-            ${new Date(e.at).toLocaleString()} • ${e.action} • ${e.actor.kind}
-            • ${e.target || ''} • ${e.summary || ''} • Trace • ${e.traceCount || 1}
-          </button>
-        </div>
-      `,
-    )
+    .map((e) => {
+      const traceLabel = e.correlationId ? `Trace • ${e.traceCount || 1} events` : '';
+      const summary = e.summary || '';
+      const actionLabel = `${e.action} ${e.actor.kind} ${e.target || ''}`.trim();
+      return `
+        <button class="auditRow" data-id="${e.id}" data-trace="${e.correlationId || ''}" role="listitem" type="button" aria-label="${actionLabel}">
+          <div class="auditRowMain">
+            <span>${new Date(e.at).toLocaleString()}</span>
+            <span>${e.action}</span>
+          </div>
+          <div class="auditRowMeta">
+            <span>${e.actor.kind}</span>
+            <span>${e.target || '—'}</span>
+            ${traceLabel ? `<span class="chip">${traceLabel}</span>` : ''}
+          </div>
+          ${summary ? `<div class="auditRowSummary">${summary}</div>` : ''}
+        </button>
+      `;
+    })
     .join('');
   auditList.innerHTML = rows || '<div>No events</div>';
+}
+
+function buildTraceItem(e) {
+  const time = new Date(e.at).toLocaleTimeString();
+  const summary = e.summary || e.action;
+  return `
+    <li class="timelineItem">
+      <div class="timelineItemHeader">
+        <span>${time}</span>
+        <span>${e.action}</span>
+      </div>
+      <div class="timelineItemMeta">
+        <span>${e.actor.kind}</span>
+        <span>${e.target || '—'}</span>
+      </div>
+      <div>${summary}</div>
+    </li>
+  `;
+}
+
+function closeAuditDrawer() {
+  if (!auditDrawer) return;
+  auditDrawer.innerHTML = '';
+  auditDrawer.dataset.open = 'false';
 }
 
 async function renderAuditDrawer(event) {
   if (!auditDrawer) return;
   if (!event) {
-    auditDrawer.innerHTML = '';
+    closeAuditDrawer();
     return;
   }
   const traceRes = event.correlationId ? await api(`/api/audit/trace?correlationId=${event.correlationId}`) : null;
   const traceData = traceRes && traceRes.ok ? await traceRes.json() : { events: [] };
-  const timeline = traceData.events
-    .map((e) => `<li>${new Date(e.at).toLocaleTimeString()} • ${e.action}</li>`)
-    .join('');
-  const riskChip = event.meta?.riskLevel === 'high' ? '<span class="status">High impact</span>' : '';
+  const timeline = traceData.events.map(buildTraceItem).join('');
+  const riskLevel = event.meta?.riskLevel;
+  const sandbox = event.meta?.sandbox;
+  const riskChip = riskLevel ? `<span class="chip ${riskLevel === 'high' ? 'high' : riskLevel === 'medium' ? 'medium' : ''}">Risk: ${riskLevel}</span>` : '';
+  const sandboxChip = sandbox ? `<span class="chip sandbox">Sandbox: ${sandbox}</span>` : '';
   auditDrawer.innerHTML = `
-    <h3>Audit detail</h3>
-    ${riskChip}
-    <div><strong>Action:</strong> ${event.action}</div>
-    <div><strong>Actor:</strong> ${event.actor.kind} (${event.actor.id})</div>
-    <div><strong>Target:</strong> ${event.target || '—'}</div>
-    <div><strong>Trace:</strong> ${event.correlationId || '—'} <button id="copyTrace">Copy</button></div>
-    <div><strong>Summary:</strong> ${event.summary || ''}</div>
-    <pre>${JSON.stringify(event.meta || {}, null, 2)}</pre>
-    <h4>Trace timeline</h4>
-    <ul>${timeline || '<li>No trace events</li>'}</ul>
-    <div><small>Jump to: Skill • PermissionGrant • Install • Pairing</small></div>
+    <div class="drawerHeader">
+      <h3>Audit detail</h3>
+      <div class="drawerActions">
+        <button id="auditBackTop" type="button">Back to top</button>
+        <button id="auditClose" type="button" aria-label="Close audit detail">Close</button>
+      </div>
+    </div>
+    <section>
+      <div class="sectionTitle">Summary</div>
+      <div class="row">
+        ${riskChip}
+        ${sandboxChip}
+      </div>
+      <div>${event.summary || ''}</div>
+    </section>
+    <section>
+      <div class="sectionTitle">Event details</div>
+      <div class="detailGrid">
+        <div><strong>Action</strong><div>${event.action}</div></div>
+        <div><strong>Actor</strong><div>${event.actor.kind} (${event.actor.id})</div></div>
+        <div><strong>Target</strong><div>${event.target || '—'}</div></div>
+        <div><strong>Trace ID</strong><div>${event.correlationId || '—'} ${event.correlationId ? '<button id="copyTrace" type="button">Copy</button>' : ''}</div></div>
+      </div>
+    </section>
+    <section>
+      <div class="sectionTitle">Trace timeline</div>
+      <ul class="timeline">${timeline || '<li class="timelineItem">No trace events</li>'}</ul>
+    </section>
+    <section>
+      <div class="sectionTitle">Meta</div>
+      <pre>${JSON.stringify(event.meta || {}, null, 2)}</pre>
+    </section>
   `;
+  auditDrawer.dataset.open = 'true';
+  auditDrawer.focus();
+
   const copyBtn = document.getElementById('copyTrace');
+  const liveRegion = document.getElementById('auditLive');
   if (copyBtn && event.correlationId) {
-    copyBtn.addEventListener('click', () => navigator.clipboard?.writeText(event.correlationId));
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard?.writeText(event.correlationId);
+        if (liveRegion) liveRegion.textContent = 'Trace ID copied to clipboard.';
+      } catch {
+        if (liveRegion) liveRegion.textContent = 'Unable to copy Trace ID.';
+      }
+      if (liveRegion) {
+        setTimeout(() => {
+          liveRegion.textContent = '';
+        }, 1200);
+      }
+    });
+  }
+
+  const backTop = document.getElementById('auditBackTop');
+  if (backTop) {
+    backTop.addEventListener('click', () => {
+      auditDrawer.scrollTop = 0;
+      auditDrawer.focus();
+    });
+  }
+
+  const closeBtn = document.getElementById('auditClose');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', closeAuditDrawer);
   }
 }
 
@@ -662,12 +746,47 @@ auditExport.addEventListener('click', async () => {
   URL.revokeObjectURL(url);
 });
 
-auditList.addEventListener('click', async (e) => {
-  const btn = e.target.closest('.auditRow');
-  if (!btn) return;
+function openAuditFromRow(btn) {
   const id = btn.dataset.id;
   const event = state.audit.find((ev) => ev.id === id);
-  await renderAuditDrawer(event);
+  if (!event) return;
+  renderAuditDrawer(event);
+}
+
+auditList.addEventListener('click', (e) => {
+  const btn = e.target.closest('.auditRow');
+  if (!btn) return;
+  openAuditFromRow(btn);
+});
+
+auditList.addEventListener('keydown', (e) => {
+  const active = document.activeElement;
+  if (!active || !active.classList?.contains('auditRow')) return;
+  const rows = Array.from(auditList.querySelectorAll('.auditRow'));
+  const index = rows.indexOf(active);
+  if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    rows[Math.min(index + 1, rows.length - 1)]?.focus();
+  }
+  if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    rows[Math.max(index - 1, 0)]?.focus();
+  }
+  if (e.key === 'Home') {
+    e.preventDefault();
+    rows[0]?.focus();
+  }
+  if (e.key === 'End') {
+    e.preventDefault();
+    rows[rows.length - 1]?.focus();
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && auditDrawer?.dataset.open === 'true') {
+    e.preventDefault();
+    closeAuditDrawer();
+  }
 });
 
 refreshStatus();

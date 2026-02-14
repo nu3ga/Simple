@@ -12,7 +12,7 @@ let stateDir: string;
 let skillDir: string;
 
 async function waitForHealth() {
-  for (let i = 0; i < 20; i += 1) {
+  for (let i = 0; i < 50; i += 1) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/health`);
       if (res.ok) return;

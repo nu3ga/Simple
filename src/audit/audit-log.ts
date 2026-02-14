@@ -94,6 +94,8 @@ export function queryAuditEvents(query: AuditQuery) {
     return true;
   });
 
+  filtered = filtered.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+
   const traceCounts = new Map<string, number>();
   for (const e of filtered) {
     if (e.correlationId) traceCounts.set(e.correlationId, (traceCounts.get(e.correlationId) ?? 0) + 1);
@@ -101,25 +103,37 @@ export function queryAuditEvents(query: AuditQuery) {
 
   const limit = Math.min(query.limit ?? 50, 200);
   const cursor = query.cursor ? Number.parseInt(query.cursor, 10) : 0;
-  const slice = filtered.slice(cursor, cursor + limit).map((e) => ({
+
+  const withSummary = filtered.map((e) => ({
     ...e,
     summary: e.summary ?? buildSummary(e),
     traceCount: e.correlationId ? traceCounts.get(e.correlationId) ?? 1 : 1,
   }));
 
   if (query.groupByTrace) {
-    const grouped = new Map<string, AuditEvent>();
-    for (const e of slice) {
+    const grouped = new Map<string, { event: AuditEvent; count: number }>();
+    for (const e of withSummary) {
       const key = e.correlationId ?? e.id;
-      if (!grouped.has(key)) grouped.set(key, e);
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, { event: e, count: 1 });
+      } else {
+        grouped.set(key, { event: existing.event, count: existing.count + 1 });
+      }
     }
+    const groupedEvents = Array.from(grouped.values()).map(({ event, count }) => ({
+      ...event,
+      traceCount: event.correlationId ? count : 1,
+    }));
+    const slice = groupedEvents.slice(cursor, cursor + limit);
     return {
-      events: Array.from(grouped.values()),
-      nextCursor: cursor + limit < filtered.length ? String(cursor + limit) : null,
+      events: slice,
+      nextCursor: cursor + limit < groupedEvents.length ? String(cursor + limit) : null,
     };
   }
 
-  return { events: slice, nextCursor: cursor + limit < filtered.length ? String(cursor + limit) : null };
+  const slice = withSummary.slice(cursor, cursor + limit);
+  return { events: slice, nextCursor: cursor + limit < withSummary.length ? String(cursor + limit) : null };
 }
 
 export function getTraceEvents(correlationId: string): AuditEvent[] {
