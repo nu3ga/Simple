@@ -13,6 +13,9 @@
 ## Home
 - [Mission Control](./home/mission-control.md)
 
+## Approvals
+- [Approvals](./approvals.md)
+
 ## Canvas
 - [Overview](./canvas/overview.md)
 - [Blocks](./canvas/blocks.md)

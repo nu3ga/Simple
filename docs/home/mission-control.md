@@ -5,7 +5,7 @@ Mission Control is the command center for system health, approvals, activity, an
 ## Panels
 - **System Status**: gateway state, last event time, channels connected, pending approvals.
 - **Now running**: last 10 significant audit events.
-- **Approvals & Alerts**: pairing approvals, permission requests, channel failures.
+- **Approvals & Alerts**: pairing approvals, permission requests, channel failures. Includes a **View all approvals** link.
 - **Pinned**: dashboards from pinned canvases.
 
 ## Data sources

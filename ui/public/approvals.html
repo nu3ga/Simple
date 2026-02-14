@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Approvals</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>Approvals</h1>
+      <div class="row">
+        <button id="tabPairing">Pairing</button>
+        <button id="tabPermissions">Permissions</button>
+        <button id="tabOther">Other</button>
+      </div>
+      <div class="row">
+        <input id="approvalSearch" placeholder="Search requests" />
+        <select id="riskFilter">
+          <option value="">Risk: All</option>
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </div>
+      <div id="approvalsList"></div>
+    </main>
+    <script src="/approvals.js"></script>
+  </body>
+</html>

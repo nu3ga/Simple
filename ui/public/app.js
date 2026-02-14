@@ -248,7 +248,7 @@ function renderApprovals(approvals, failures = []) {
   const permissions = approvals?.permissions ?? [];
   let html = '';
   if (!pairing.length && !permissions.length && !failures.length) {
-    approvalsPanel.innerHTML = '<div class="status">No approvals pending</div>';
+    approvalsPanel.innerHTML = '<div class="status">No approvals pending</div><div class="row"><a href="/approvals">View all approvals</a></div>';
     return;
   }
 
@@ -289,6 +289,8 @@ function renderApprovals(approvals, failures = []) {
     `;
   });
 
+  html += `<div class="row"><a href="/approvals?token=${tokenInput?.value ?? ''}">View all approvals</a></div>`;
+
   approvalsPanel.innerHTML = html;
 
   approvalsPanel.querySelectorAll('button').forEach((btn) => {
@@ -299,6 +301,7 @@ function renderApprovals(approvals, failures = []) {
           method: 'POST',
           body: JSON.stringify({ channel: btn.dataset.channel, code: btn.dataset.code }),
         });
+        showToast('Pairing approved');
         refreshPairingList();
         refreshMissionControl();
       }
@@ -315,8 +318,15 @@ function renderApprovals(approvals, failures = []) {
             actorId: 'user:local',
           }),
         });
+        showToast(action === 'deny-permission' ? 'Permission denied' : 'Permission approved');
         refreshPermissions();
         refreshMissionControl();
+      }
+      if (action === 'retry-channel') {
+        await api(`/api/channels/${btn.dataset.id}/retry`, { method: 'POST' });
+        showToast('Retry started');
+        refreshMissionControl();
+        refreshChannels();
       }
     });
   });
@@ -403,6 +413,18 @@ function renderPinnedWidgets(docs = []) {
   });
 }
 
+function showToast(message) {
+  const toast = document.createElement('div');
+  toast.className = 'status';
+  toast.style.position = 'fixed';
+  toast.style.bottom = '16px';
+  toast.style.right = '16px';
+  toast.style.zIndex = '20';
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 2200);
+}
+
 function showUnpinDialog(canvasId, title) {
   const backdrop = document.createElement('div');
   backdrop.className = 'dialogBackdrop';
@@ -436,9 +458,10 @@ function renderChannelGallery(channels = []) {
     return;
   }
   channelGallery.innerHTML = channels
-    .map(
-      (ch) => `
-        <div class="channelCard">
+    .map((ch) => {
+      const showRetry = ch.status === 'error' || ch.lastError;
+      return `
+        <div class="channelCard" data-id="${ch.id}">
           <div><strong>${ch.displayName}</strong></div>
           <div class="channelMeta">
             <span class="pill">${ch.status}</span>
@@ -448,9 +471,10 @@ function renderChannelGallery(channels = []) {
             <span>Last seen: ${ch.lastSeenAt || '—'}</span>
             <span>${ch.lastError ? `Error: ${ch.lastError}` : ''}</span>
           </div>
+          ${showRetry ? '<button class="channelRetry">Retry</button>' : ''}
         </div>
-      `,
-    )
+      `;
+    })
     .join('');
 }
 
@@ -1206,6 +1230,24 @@ routeList?.addEventListener('click', (e) => {
   const route = state.routes.find((r) => r.id === id);
   if (!route) return;
   toggleRoute(id, !route.enabled);
+});
+
+channelGallery?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('.channelRetry');
+  if (!btn) return;
+  const card = e.target.closest('.channelCard');
+  if (!card) return;
+  btn.disabled = true;
+  btn.textContent = 'Retrying...';
+  const res = await api(`/api/channels/${card.dataset.id}/retry`, { method: 'POST' });
+  if (res.ok) {
+    const data = await res.json();
+    const status = data.channel?.status;
+    showToast(status === 'connected' ? 'Connection restored' : 'Retry started');
+  } else {
+    showToast('Retry failed');
+  }
+  await refreshChannels();
 });
 
 tabRequests.addEventListener('click', () => refreshPermissions('requests'));

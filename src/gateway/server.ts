@@ -22,6 +22,7 @@ import {
   upsertChannel,
 } from "../channels/store.js";
 import { matchRoute } from "../channels/routing.js";
+import { canRetry } from "../channels/retry.js";
 import { validateCanvasDoc, sanitizeMarkdown } from "../canvas/schema.js";
 import { createCanvasDoc, getCanvasDoc, listCanvasDocs, updateCanvasDoc, upsertCanvasDoc } from "../canvas/store.js";
 import { scanLocalSkill } from "../skills/scan.js";
@@ -367,6 +368,52 @@ const server = http.createServer(async (req, res) => {
     const channel = updateChannel("telegram", { status: "disconnected", lastError: null, config: { token: null } });
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ channel: channel ? { ...channel, config: undefined } : null }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/channels/") && reqPath?.endsWith("/retry") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    if (!isLoopback(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "loopback_only" }));
+      return;
+    }
+    const channelId = reqPath.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const retry = canRetry(channelId);
+      if (!retry.ok) {
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "retry_rate_limited", retryAfterMs: retry.retryAfterMs }));
+        return;
+      }
+      const channel = getChannel(channelId);
+      if (!channel) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "channel_not_found" }));
+        return;
+      }
+      const now = new Date().toISOString();
+      const hasToken = Boolean(channel.config?.token);
+      const updated = updateChannel(channelId, {
+        status: hasToken ? "connected" : "error",
+        lastError: hasToken ? null : "Missing token",
+        lastSeenAt: now,
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: now,
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "channels.retry",
+        target: channelId,
+        correlationId: payload.correlationId ?? `trace:${crypto.randomUUID()}`,
+        meta: { status: updated?.status, error: updated?.lastError ? "retry_failed" : "ok" },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ channel: updated ? { ...updated, config: undefined } : null }));
+    });
     return;
   }
 
@@ -962,6 +1009,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (reqPath === "/approvals" || reqPath === "/approvals.html") {
+    const filePath = path.join(process.cwd(), "ui", "public", "approvals.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
   if (reqPath === "/app.js") {
     const filePath = path.join(process.cwd(), "ui", "public", "app.js");
     res.writeHead(200, { "Content-Type": "application/javascript" });
@@ -971,6 +1025,13 @@ const server = http.createServer(async (req, res) => {
 
   if (reqPath === "/canvas.js") {
     const filePath = path.join(process.cwd(), "ui", "public", "canvas.js");
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/approvals.js") {
+    const filePath = path.join(process.cwd(), "ui", "public", "approvals.js");
     res.writeHead(200, { "Content-Type": "application/javascript" });
     res.end(fs.readFileSync(filePath, "utf8"));
     return;
