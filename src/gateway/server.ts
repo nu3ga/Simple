@@ -198,11 +198,17 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.url === "/api/canvas" && req.method === "GET") {
+  if (reqPath === "/api/canvas" && req.method === "GET") {
     if (!requireAuth(req, res)) return;
-    const docs = listCanvasDocs();
+    const params = new URL(req.url ?? "/api/canvas", `http://${host}:${port}`).searchParams;
+    const pinned = params.get("pinned") === "true";
+    const limit = Math.min(Number.parseInt(params.get("limit") ?? "50", 10), 200);
+    const cursor = Number.parseInt(params.get("cursor") ?? "0", 10);
+    let docs = listCanvasDocs();
+    if (pinned) docs = docs.filter((doc) => doc.pinned);
+    const slice = docs.slice(cursor, cursor + limit);
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ docs }));
+    res.end(JSON.stringify({ docs: slice, nextCursor: cursor + limit < docs.length ? String(cursor + limit) : null }));
     return;
   }
 
@@ -258,19 +264,30 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.url?.startsWith("/api/canvas/") && req.url?.endsWith("/pin") && req.method === "POST") {
+  if (reqPath?.startsWith("/api/canvas/") && reqPath?.endsWith("/pin") && req.method === "POST") {
     if (!requireAuth(req, res)) return;
-    const id = req.url.split("/")[3];
+    const id = reqPath.split("/")[3];
     let body = "";
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const payload = JSON.parse(body || "{}");
-      const doc = updateCanvasDoc(id, { pinned: Boolean(payload.pinned), updatedAt: new Date().toISOString() });
+      const pinned = Boolean(payload.pinned);
+      const now = new Date().toISOString();
+      const doc = updateCanvasDoc(id, { pinned, updatedAt: now });
       if (!doc) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "canvas_not_found" }));
         return;
       }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: now,
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: pinned ? "canvas.pinned" : "canvas.unpinned",
+        target: doc.id,
+        correlationId: payload.correlationId ?? `trace:${crypto.randomUUID()}`,
+        meta: { canvasId: doc.id },
+      });
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ doc }));
     });
@@ -911,7 +928,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (reqPath === "/canvas" || reqPath === "/canvas.html") {
+  if (reqPath === "/canvas" || reqPath === "/canvas.html" || reqPath?.startsWith("/canvas/")) {
     const filePath = path.join(process.cwd(), "ui", "public", "canvas.html");
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end(fs.readFileSync(filePath, "utf8"));

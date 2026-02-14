@@ -15,3 +15,8 @@ Canvas is the agent-to-UI workspace for safe, premium panels (dashboards, checkl
 
 ## Signature demo
 Telegram inbound → Task Brief canvas → pin persists → export placeholder works.
+
+## Pin to dashboard
+1. Open the Canvas page and pin a canvas.
+2. Return to Home to see it under **Pinned**.
+3. Click a widget to open the full canvas or unpin from the widget menu.

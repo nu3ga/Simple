@@ -31,6 +31,80 @@ button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; paddin
   margin-top: 8px;
 }
 
+.widgetCard {
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  padding: 12px;
+  background: #0f172a;
+  display: grid;
+  gap: 8px;
+  position: relative;
+}
+
+.widgetMeta { color: #94a3b8; font-size: 0.8rem; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.widgetHeader { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.widgetPreview { display: grid; gap: 6px; }
+
+.widgetAction {
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.widgetHover {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  font-size: 0.75rem;
+  color: #60a5fa;
+}
+
+.widgetCard:hover .widgetHover,
+.widgetCard:focus-within .widgetHover {
+  opacity: 1;
+}
+
+.widgetLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: #22c55e;
+}
+
+.widgetLive::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #22c55e;
+}
+
+.dialogBackdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.dialogCard {
+  background: #0f172a;
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  padding: 16px;
+  width: min(420px, 90vw);
+  display: grid;
+  gap: 12px;
+}
+
 .routeItemHeader { display: flex; justify-content: space-between; gap: 8px; }
 
 .pill {

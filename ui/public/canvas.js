@@ -26,6 +26,12 @@ function pickActive(docId) {
   state.activeId = docId;
   renderSidebar();
   renderActive();
+  focusFirstBlock();
+}
+
+function focusFirstBlock() {
+  const first = document.querySelector('.canvasCard');
+  if (first) first.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function renderSidebar() {
@@ -195,6 +201,7 @@ async function refreshCanvas() {
   if (!state.activeId && state.docs.length) state.activeId = state.docs[0].id;
   renderSidebar();
   renderActive();
+  focusFirstBlock();
 }
 
 canvasPin.addEventListener('click', async () => {
@@ -251,7 +258,11 @@ canvasSample.addEventListener('click', async () => {
 });
 
 (function initToken() {
-  const token = new URLSearchParams(window.location.search).get('token');
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get('token');
+  const canvasId = window.location.pathname.startsWith('/canvas/') ? window.location.pathname.split('/')[2] : null;
   if (token) state.token = token;
-  refreshCanvas();
+  refreshCanvas().then(() => {
+    if (canvasId) pickActive(canvasId);
+  });
 })();

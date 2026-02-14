@@ -86,6 +86,7 @@ test('offline -> online -> unauthorized -> pairing approve', async ({ page }) =>
   await page.fill('#sender', '+15551234567');
   await page.click('#request');
   await expect(page.locator('#pairingState')).toContainText('Pairing pending');
+  await expect(page.locator('#pairingList')).toContainText('code');
 
   const text = await page.locator('#pairingList').textContent();
   const list = JSON.parse(text || '[]');

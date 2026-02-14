@@ -74,6 +74,8 @@ function buildSummary(event: AuditEvent): string {
   if (event.action === "routes.matched") return "Route matched";
   if (event.action === "routes.unmatched") return "Route unmatched";
   if (event.action === "canvas.rendered") return "Canvas rendered";
+  if (event.action === "canvas.pinned") return "Canvas pinned";
+  if (event.action === "canvas.unpinned") return "Canvas unpinned";
   return event.action;
 }
 

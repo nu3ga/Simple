@@ -50,6 +50,8 @@ const routeAgent = document.getElementById('routeAgent');
 const routeAdd = document.getElementById('routeAdd');
 const routeList = document.getElementById('routeList');
 const channelInbox = document.getElementById('channelInbox');
+const homePinnedWidgets = document.getElementById('homePinnedWidgets');
+const homePinnedEmpty = document.getElementById('homePinnedEmpty');
 
 const state = {
   status: 'offline',
@@ -64,6 +66,7 @@ const state = {
   channels: [],
   routes: [],
   inbox: [],
+  pinnedCanvas: [],
 };
 
 function setStatus(text, cls) {
@@ -162,6 +165,123 @@ async function refreshChannels() {
     state.channels = data.channels ?? [];
     renderChannelGallery(state.channels);
   } catch {}
+}
+
+async function refreshPinnedWidgets() {
+  try {
+    const res = await api('/api/canvas?pinned=true&limit=50');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.pinnedCanvas = data.docs ?? [];
+    renderPinnedWidgets(state.pinnedCanvas);
+  } catch {}
+}
+
+function renderPinnedWidgets(docs = []) {
+  if (!homePinnedWidgets || !homePinnedEmpty) return;
+  if (!docs.length) {
+    homePinnedWidgets.innerHTML = '';
+    homePinnedEmpty.innerHTML = `
+      <h3>Nothing pinned yet</h3>
+      <p>Pin a canvas to keep it on your dashboard.</p>
+      <button id="openCanvas">Open Canvas</button>
+    `;
+    const btn = document.getElementById('openCanvas');
+    if (btn) btn.onclick = () => window.open('/canvas', '_blank');
+    return;
+  }
+  homePinnedEmpty.innerHTML = '';
+  homePinnedWidgets.innerHTML = '';
+  docs.forEach((doc) => {
+    const card = document.createElement('div');
+    card.className = 'widgetCard';
+    card.tabIndex = 0;
+    const previewBlocks = [...(doc.blocks ?? [])]
+      .sort((a, b) => (a.meta?.order ?? 0) - (b.meta?.order ?? 0))
+      .slice(0, 3)
+      .map((block) => ({
+        ...block,
+        meta: { ...(block.meta ?? {}), density: 'compact' },
+      }));
+    const more = Math.max((doc.blocks?.length || 0) - previewBlocks.length, 0);
+    const updatedAt = new Date(doc.updatedAt);
+    const live = Date.now() - updatedAt.getTime() < 2 * 60 * 1000;
+
+    card.innerHTML = `
+      <div class="widgetHeader">
+        <div>
+          <div><strong>${doc.title}</strong></div>
+          <div class="widgetMeta">
+            <span>${doc.source?.kind} • ${doc.source?.id}</span>
+            <span>${doc.updatedAt}</span>
+            ${live ? '<span class="widgetLive">Live</span>' : ''}
+          </div>
+        </div>
+        <button class="widgetAction" title="Unpin" aria-label="Unpin">✕</button>
+      </div>
+      <div class="widgetPreview"></div>
+      ${more ? `<div class="widgetMeta">+${more} more</div>` : ''}
+      <div class="widgetHover">View full canvas</div>
+    `;
+
+    const preview = card.querySelector('.widgetPreview');
+    previewBlocks.forEach((block) => {
+      const line = document.createElement('div');
+      line.className = 'widgetMeta';
+      if (block.type === 'notice') {
+        line.textContent = `${block.data.title}: ${block.data.body}`.slice(0, 120);
+      } else if (block.type === 'checklist') {
+        line.textContent = `Checklist (${block.data.items.length} items)`;
+      } else if (block.type === 'table') {
+        line.textContent = `Table (${block.data.rows.length} rows)`;
+      } else if (block.type === 'form') {
+        line.textContent = `Form (${block.data.fields.length} fields)`;
+      } else if (block.type === 'diff') {
+        line.textContent = `Diff (${block.data.before.length + block.data.after.length} chars)`;
+      } else if (block.type === 'markdown') {
+        line.textContent = block.data.text.slice(0, 120);
+      }
+      preview.appendChild(line);
+    });
+
+    card.addEventListener('click', () => {
+      window.location.href = `/canvas/${doc.id}?token=${tokenInput?.value ?? ''}`;
+    });
+
+    const unpinBtn = card.querySelector('.widgetAction');
+    unpinBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showUnpinDialog(doc.id, doc.title);
+    });
+
+    homePinnedWidgets.appendChild(card);
+  });
+}
+
+function showUnpinDialog(canvasId, title) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'dialogBackdrop';
+  backdrop.innerHTML = `
+    <div class="dialogCard" role="dialog" aria-modal="true">
+      <h3>Unpin from dashboard?</h3>
+      <p>This removes it from Home. The canvas remains available in Canvas.</p>
+      <div class="row">
+        <button id="confirmUnpin">Unpin</button>
+        <button id="cancelUnpin">Cancel</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  const close = () => backdrop.remove();
+  backdrop.querySelector('#cancelUnpin').onclick = close;
+  backdrop.querySelector('#confirmUnpin').onclick = async () => {
+    await api(`/api/canvas/${canvasId}/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ pinned: false }),
+    });
+    close();
+    await refreshPinnedWidgets();
+  };
 }
 
 function renderChannelGallery(channels = []) {
@@ -1006,6 +1126,9 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+const urlToken = new URLSearchParams(window.location.search).get('token');
+if (urlToken && tokenInput) tokenInput.value = urlToken;
+
 refreshStatus();
 refreshPairingList();
 refreshSkills();
@@ -1013,4 +1136,5 @@ refreshPermissions();
 refreshChannels();
 refreshRoutes();
 refreshInbox();
+refreshPinnedWidgets();
 refreshAudit();
