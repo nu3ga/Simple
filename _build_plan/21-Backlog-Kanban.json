@@ -1,6 +1,5 @@
 {
   "inbox": [
-    "Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)",
     "Implement Permissions UI (request/approve/deny)",
     "Implement Audit UI page (view + filters)",
     "Implement Permissions enforcement model + policy storage",
@@ -50,6 +49,7 @@
     "Add tests: auth/pairing",
     "Add E2E tests for vertical slice",
     "Write docs: Security + Pairing + Audit",
-    "Write docs: Channels + Troubleshooting"
+    "Write docs: Channels + Troubleshooting",
+    "Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)"
   ]
 }

@@ -11,3 +11,4 @@ releases/
 .cache/**
 .vscode/
 .idea/
+memory/

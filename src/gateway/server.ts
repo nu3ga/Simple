@@ -3,6 +3,9 @@ import { WebSocketServer } from "ws";
 import { loadConfig, resolveGatewayBind, resolveGatewayPort, resolveGatewayToken } from "../config/config.js";
 import { approvePairingRequest, createPairingRequest, listPairingRequests } from "../pairing/store.js";
 import { getRecentAuditEvents, writeAuditEvent } from "../audit/audit-log.js";
+import { scanLocalSkill } from "../skills/scan.js";
+import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
+import { createPermissionGrant, listPermissionGrants, consumePermissionGrant, removePermissionGrant } from "../permissions/store.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -83,6 +86,212 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.url === "/api/skills" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const data = listSkills();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(data));
+    return;
+  }
+
+  if (req.url === "/api/permissions" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const grants = listPermissionGrants();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ grants }));
+    return;
+  }
+
+  if (req.url === "/api/permissions/decide" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const grant = createPermissionGrant({
+        subject: payload.subject,
+        decision: payload.decision,
+        scopes: payload.scopes ?? [],
+        expiresAt: payload.expiresAt ?? null,
+        allowOnce: payload.decision === "allow_once",
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: payload.decision === "deny" ? "permissions.deny" : "permissions.grant",
+        target: payload.subject?.kind === "skill" ? `${payload.subject.skillId}@${payload.subject.version}` : payload.subject?.kind,
+        correlationId: payload.correlationId,
+        meta: { decision: payload.decision },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ grant, correlationId: payload.correlationId }));
+    });
+    return;
+  }
+
+  if (req.url === "/api/skills/scan" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      if (payload.sourceType !== "local") {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unsupported_source", correlationId }));
+        return;
+      }
+      try {
+        const scan = scanLocalSkill(payload.sourceRef, payload.version ?? "0.0.0");
+        upsertSkillVersion(
+          {
+            id: scan.skillId,
+            name: scan.manifest.name,
+            description: scan.manifest.description,
+            author: payload.author,
+            versions: [],
+            latestVersion: scan.version,
+            sourceType: payload.sourceType,
+            sourceRef: payload.sourceRef,
+          },
+          {
+            skillId: scan.skillId,
+            version: scan.version,
+            manifest: scan.manifest,
+            contentHash: scan.contentHash,
+            signatureStatus: scan.signatureStatus,
+            scan: scan.scan,
+          },
+        );
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "skills.scan",
+          target: `${scan.skillId}@${scan.version}`,
+          correlationId,
+          meta: {
+            sourceType: payload.sourceType,
+            sourceRef: payload.sourceRef,
+            signatureStatus: scan.signatureStatus,
+            riskLevel: scan.scan.risk.level,
+          },
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ scan, correlationId }));
+      } catch (err: any) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: err?.message ?? "scan_failed", correlationId }));
+      }
+    });
+    return;
+  }
+
+  if (req.url === "/api/skills/install" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const version = findVersion(payload.skillId, payload.version);
+      if (!version) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "version_not_found", correlationId }));
+        return;
+      }
+      const grant = consumePermissionGrant(payload.permissionGrantId);
+      if (!grant) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "permission_required", correlationId }));
+        return;
+      }
+      const install = createInstall({
+        skillId: payload.skillId,
+        version: payload.version,
+        sandbox: payload.sandbox ?? "strict",
+        contentHash: version.contentHash,
+        provenance: {
+          sourceType: payload.sourceType ?? "local",
+          sourceRef: payload.sourceRef ?? "",
+          contentHash: version.contentHash,
+          signatureStatus: version.signatureStatus,
+        },
+        permissionGrantId: grant.id,
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "skills.install",
+        target: `${payload.skillId}@${payload.version}`,
+        correlationId,
+        meta: { sandbox: install.sandbox, signatureStatus: install.provenance.signatureStatus },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ install, correlationId }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/skills/") && req.url?.endsWith("/disable") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const installId = req.url?.split("/")[3];
+      const install = installId ? disableInstall(installId) : null;
+      if (!install) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "install_not_found", correlationId }));
+        return;
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "skills.disable",
+        target: `${install.skillId}@${install.version}`,
+        correlationId,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ install, correlationId }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/skills/") && req.method === "DELETE") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const installId = req.url?.split("/")[3];
+      const install = installId ? removeInstall(installId) : null;
+      if (!install) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "install_not_found", correlationId }));
+        return;
+      }
+      removePermissionGrant(install.permissionGrantId);
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "skills.remove",
+        target: `${install.skillId}@${install.version}`,
+        correlationId,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ install, correlationId }));
+    });
+    return;
+  }
+
   if (req.url === "/audit/recent" && req.method === "GET") {
     if (!requireAuth(req, res)) return;
     const events = getRecentAuditEvents(50);
@@ -108,7 +317,7 @@ const server = http.createServer(async (req, res) => {
       writeAuditEvent({
         id: crypto.randomUUID(),
         at: new Date().toISOString(),
-        actor: "system",
+        actor: { kind: "system", id: "system" },
         action: "pairing.requested",
         target: `${payload.channel}:${payload.sender}`,
       });
@@ -133,7 +342,7 @@ const server = http.createServer(async (req, res) => {
       writeAuditEvent({
         id: crypto.randomUUID(),
         at: new Date().toISOString(),
-        actor: "system",
+        actor: { kind: "system", id: "system" },
         action: "pairing.approved",
         target: `${request.channel}:${request.sender}`,
       });

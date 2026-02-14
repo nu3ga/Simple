@@ -1,9 +1,8 @@
 # 20-Backlog-Kanban
 
 ## Inbox
-1. Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)
-2. Implement Permissions UI (request/approve/deny)
-3. Implement Audit UI page (view + filters)
+1. Implement Permissions UI (request/approve/deny)
+2. Implement Audit UI page (view + filters)
 4. Implement Permissions enforcement model + policy storage
 5. Implement Skills screen (prototype fidelity)
 6. Implement Security Center screen (prototype fidelity)
@@ -54,3 +53,4 @@
 5. Add E2E tests for vertical slice
 6. Write docs: Security + Pairing + Audit
 7. Write docs: Channels + Troubleshooting
+8. Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)

@@ -20,7 +20,7 @@ test.before(async () => {
       OPENCLAW_GATEWAY_TOKEN: token,
       OPENCLAW_STATE_DIR: stateDir,
     },
-    stdio: "ignore",
+    stdio: "inherit",
   });
   await waitForHealth();
 });

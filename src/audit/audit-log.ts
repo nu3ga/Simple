@@ -6,9 +6,10 @@ import fs from "node:fs";
 export type AuditEvent = {
   id: string;
   at: string;
-  actor: "system" | "user" | "channel";
+  actor: { kind: "system" | "user" | "agent" | "skill"; id: string };
   action: string;
   target?: string;
+  correlationId?: string;
   meta?: Record<string, unknown>;
 };
 

@@ -1,5 +1,18 @@
 # Simple (OpenClaw Clone) Documentation
 
+## Getting started
+- [Pairing](./getting-started/pairing.md)
+
+## Skills
+- [Install skills](./skills/install.md)
+
+## Security
+- [Permissions](./security/permissions.md)
+- [Audit log](./security/audit.md)
+
+## Troubleshooting
+- [Gateway](./troubleshooting/gateway.md)
+
 > Placeholder scaffolding created during Phase 1 kickoff.
 
 - See _build_plan/01A-Docs-Parity-Matrix.md for the full docs map.

@@ -38,6 +38,38 @@
       </section>
 
       <section class="card">
+        <h2>Skills</h2>
+        <div class="row">
+          <label>Source type</label>
+          <select id="skillSourceType">
+            <option value="local">local</option>
+          </select>
+          <label>Source path</label>
+          <input id="skillSource" placeholder="C:\\path\\to\\skill" />
+          <label>Version</label>
+          <input id="skillVersion" placeholder="0.0.0" />
+          <button id="scanSkill">Scan</button>
+        </div>
+        <div id="scanResult" class="stack"></div>
+        <div id="riskCard" class="card nested"></div>
+        <div id="permissionPrompt" class="card nested"></div>
+        <div class="row">
+          <label>Sandbox</label>
+          <select id="sandbox">
+            <option value="strict">Strict (recommended)</option>
+            <option value="standard">Standard</option>
+            <option value="dev">Developer</option>
+          </select>
+          <button id="installSkill">Install</button>
+        </div>
+        <div class="row">
+          <button id="disableSkill">Disable</button>
+          <button id="removeSkill">Remove</button>
+        </div>
+        <pre id="skillsList"></pre>
+      </section>
+
+      <section class="card">
         <h2>Audit</h2>
         <pre id="audit"></pre>
       </section>

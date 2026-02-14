@@ -22,3 +22,9 @@ export function resolveCredentialsDir(env: NodeJS.ProcessEnv = process.env): str
   if (override) return path.resolve(override);
   return path.join(resolveStateDir(env), "credentials");
 }
+
+export function resolveSkillsStorePath(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.OPENCLAW_SKILLS_STORE?.trim();
+  if (override) return path.resolve(override);
+  return path.join(resolveStateDir(env), "skills", "store.json");
+}
