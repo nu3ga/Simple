@@ -1,8 +1,27 @@
 import http from "node:http";
 import { WebSocketServer } from "ws";
 import { loadConfig, resolveGatewayBind, resolveGatewayPort, resolveGatewayToken } from "../config/config.js";
-import { approvePairingRequest, createPairingRequest, listPairingRequests } from "../pairing/store.js";
+import {
+  approvePairingRequest,
+  createPairingRequest,
+  listPairingRequests,
+  ensurePairingRequest,
+  isPairingApproved,
+} from "../pairing/store.js";
 import { getRecentAuditEvents, writeAuditEvent, queryAuditEvents, getTraceEvents } from "../audit/audit-log.js";
+import {
+  addRoute,
+  createInboxItem,
+  getChannel,
+  listChannels,
+  listInbox,
+  listRoutes,
+  logMessage,
+  updateChannel,
+  updateRoute,
+  upsertChannel,
+} from "../channels/store.js";
+import { matchRoute } from "../channels/routing.js";
 import { scanLocalSkill } from "../skills/scan.js";
 import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
 import {
@@ -75,6 +94,15 @@ function requireAuth(req: http.IncomingMessage, res: http.ServerResponse): boole
   return true;
 }
 
+function isLoopback(req: http.IncomingMessage): boolean {
+  const addr = req.socket.remoteAddress ?? "";
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function isDevMode(): boolean {
+  return process.env.NODE_ENV === "development" || process.env.DEV_MODE === "true";
+}
+
 const server = http.createServer(async (req, res) => {
   setSecurityHeaders(res);
   setCors(res, req);
@@ -93,6 +121,257 @@ const server = http.createServer(async (req, res) => {
     if (!requireAuth(req, res)) return;
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ status: "ok", gateway: { host, port } }));
+    return;
+  }
+
+  if (req.url === "/api/channels" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    if (!getChannel("telegram")) {
+      upsertChannel({
+        id: "telegram",
+        kind: "telegram",
+        displayName: "Telegram",
+        status: "disconnected",
+        lastSeenAt: null,
+        lastError: null,
+        config: { token: null },
+      });
+    }
+    const channels = listChannels();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ channels }));
+    return;
+  }
+
+  if (req.url === "/api/routes" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ routes: listRoutes() }));
+    return;
+  }
+
+  if (req.url === "/api/routes" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const route = addRoute({
+        channelId: payload.channelId,
+        chatId: payload.chatId ?? null,
+        threadId: payload.threadId ?? null,
+        targetAgentId: payload.targetAgentId ?? "main",
+        enabled: payload.enabled ?? true,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ route }));
+    });
+    return;
+  }
+
+  if (req.url?.startsWith("/api/routes/") && req.method === "PATCH") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const routeId = req.url?.split("/")[3];
+      const route = routeId ? updateRoute(routeId, payload) : null;
+      if (!route) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "route_not_found" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ route }));
+    });
+    return;
+  }
+
+  if (req.url === "/api/channels/inbox" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ inbox: listInbox() }));
+    return;
+  }
+
+  if (req.url === "/api/channels/telegram/connect" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const now = new Date().toISOString();
+      const channel = upsertChannel({
+        id: "telegram",
+        kind: "telegram",
+        displayName: "Telegram",
+        status: payload.token ? "connected" : "disconnected",
+        lastSeenAt: now,
+        lastError: null,
+        config: { token: payload.token ?? null },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ channel: { ...channel, config: undefined } }));
+    });
+    return;
+  }
+
+  if (req.url === "/api/channels/telegram/disconnect" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const channel = updateChannel("telegram", { status: "disconnected", lastError: null, config: { token: null } });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ channel: channel ? { ...channel, config: undefined } : null }));
+    return;
+  }
+
+  if (req.url === "/api/channels/telegram/pair" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const sender = `chat:${payload.chatId}`;
+      const request = ensurePairingRequest("telegram", sender);
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "channels.pair_requested",
+        target: `telegram:${sender}`,
+        meta: { threadId: payload.threadId ?? null },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ request }));
+    });
+    return;
+  }
+
+  if (req.url === "/api/channels/telegram/approve" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const request = approvePairingRequest("telegram", payload.code);
+      if (!request) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "pairing_not_found" }));
+        return;
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "channels.pair_approved",
+        target: `telegram:${request.sender}`,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ request }));
+    });
+    return;
+  }
+
+  if (req.url === "/api/channels/telegram/mock-inbound" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    if (!isLoopback(req) || !isDevMode()) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "dev_only" }));
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const correlationId = payload.correlationId ?? `trace:${crypto.randomUUID()}`;
+      const sender = `chat:${payload.chatId}`;
+      if (!isPairingApproved("telegram", sender)) {
+        const request = ensurePairingRequest("telegram", sender);
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "channels.pair_requested",
+          target: `telegram:${sender}`,
+          correlationId,
+          meta: { threadId: payload.threadId ?? null },
+        });
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "pairing_required", request, correlationId }));
+        return;
+      }
+      const envelope = {
+        id: `msg:${crypto.randomUUID()}`,
+        channelId: "telegram",
+        chatId: String(payload.chatId),
+        threadId: payload.threadId ?? null,
+        from: payload.from ?? "telegram:user",
+        text: payload.text ?? "",
+        receivedAt: new Date().toISOString(),
+        correlationId,
+      };
+      logMessage(envelope);
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "channels.mock_inbound",
+        target: `telegram:${sender}`,
+        correlationId,
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "channels.message_received",
+        target: `telegram:${sender}`,
+        correlationId,
+      });
+      const route = matchRoute(envelope, listRoutes());
+      let inboxItem = null;
+      if (route) {
+        inboxItem = createInboxItem({
+          envelopeId: envelope.id,
+          channelId: envelope.channelId,
+          chatId: envelope.chatId,
+          threadId: envelope.threadId ?? null,
+          preview: envelope.text.slice(0, 140),
+          receivedAt: envelope.receivedAt,
+          assignedAgentId: route.targetAgentId,
+          status: "assigned",
+        });
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "routes.matched",
+          target: `${route.channelId}:${route.chatId ?? "*"}`,
+          correlationId,
+          meta: { routeId: route.id, agentId: route.targetAgentId },
+        });
+      } else {
+        inboxItem = createInboxItem({
+          envelopeId: envelope.id,
+          channelId: envelope.channelId,
+          chatId: envelope.chatId,
+          threadId: envelope.threadId ?? null,
+          preview: envelope.text.slice(0, 140),
+          receivedAt: envelope.receivedAt,
+          assignedAgentId: null,
+          status: "unassigned",
+        });
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "routes.unmatched",
+          target: `telegram:${sender}`,
+          correlationId,
+        });
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ envelope, routeMatched: Boolean(route), inboxItem, correlationId }));
+    });
     return;
   }
 

@@ -24,6 +24,25 @@ export function listPairingRequests(): PairingRequest[] {
   return readJsonFile<PairingStore>(storePath(), { requests: [] }).requests;
 }
 
+export function findPairingRequest(channel: string, sender: string): PairingRequest | null {
+  const store = readJsonFile<PairingStore>(storePath(), { requests: [] });
+  return store.requests.find((r) => r.channel === channel && r.sender === sender) ?? null;
+}
+
+export function isPairingApproved(channel: string, sender: string): boolean {
+  const req = findPairingRequest(channel, sender);
+  if (!req) return false;
+  return req.approved;
+}
+
+export function ensurePairingRequest(channel: string, sender: string): PairingRequest {
+  const existing = findPairingRequest(channel, sender);
+  if (existing && !existing.approved && new Date(existing.expiresAt).getTime() > Date.now()) {
+    return existing;
+  }
+  return createPairingRequest(channel, sender);
+}
+
 export function createPairingRequest(channel: string, sender: string): PairingRequest {
   const now = new Date();
   const expires = new Date(now.getTime() + 60 * 60 * 1000);

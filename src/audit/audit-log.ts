@@ -67,6 +67,12 @@ function buildSummary(event: AuditEvent): string {
   if (event.action === "permissions.deny") return "Permission denied";
   if (event.action === "pairing.requested") return "Pairing requested";
   if (event.action === "pairing.approved") return "Pairing approved";
+  if (event.action === "channels.pair_requested") return "Channel pairing requested";
+  if (event.action === "channels.pair_approved") return "Channel pairing approved";
+  if (event.action === "channels.message_received") return "Channel message received";
+  if (event.action === "channels.mock_inbound") return "Mock inbound message";
+  if (event.action === "routes.matched") return "Route matched";
+  if (event.action === "routes.unmatched") return "Route unmatched";
   return event.action;
 }
 

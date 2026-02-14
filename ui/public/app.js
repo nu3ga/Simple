@@ -34,6 +34,22 @@ const auditExport = document.getElementById('auditExport');
 const auditGroupTrace = document.getElementById('auditGroupTrace');
 const auditList = document.getElementById('auditList');
 const auditDrawer = document.getElementById('auditDrawer');
+const channelGallery = document.getElementById('channelGallery');
+const telegramToken = document.getElementById('telegramToken');
+const telegramConnect = document.getElementById('telegramConnect');
+const telegramDisconnect = document.getElementById('telegramDisconnect');
+const telegramChatId = document.getElementById('telegramChatId');
+const telegramPair = document.getElementById('telegramPair');
+const telegramApproveCode = document.getElementById('telegramApproveCode');
+const telegramApprove = document.getElementById('telegramApprove');
+const telegramPairing = document.getElementById('telegramPairing');
+const routeChannel = document.getElementById('routeChannel');
+const routeChatId = document.getElementById('routeChatId');
+const routeThreadId = document.getElementById('routeThreadId');
+const routeAgent = document.getElementById('routeAgent');
+const routeAdd = document.getElementById('routeAdd');
+const routeList = document.getElementById('routeList');
+const channelInbox = document.getElementById('channelInbox');
 
 const state = {
   status: 'offline',
@@ -45,6 +61,9 @@ const state = {
   install: null,
   permissions: null,
   audit: [],
+  channels: [],
+  routes: [],
+  inbox: [],
 };
 
 function setStatus(text, cls) {
@@ -133,6 +152,181 @@ async function requestPairing() {
   } catch {
     setPairing('Pairing failed (offline)', 'error');
   }
+}
+
+async function refreshChannels() {
+  try {
+    const res = await api('/api/channels');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.channels = data.channels ?? [];
+    renderChannelGallery(state.channels);
+  } catch {}
+}
+
+function renderChannelGallery(channels = []) {
+  if (!channelGallery) return;
+  if (!channels.length) {
+    channelGallery.innerHTML = '<div>No channels configured</div>';
+    return;
+  }
+  channelGallery.innerHTML = channels
+    .map(
+      (ch) => `
+        <div class="channelCard">
+          <div><strong>${ch.displayName}</strong></div>
+          <div class="channelMeta">
+            <span class="pill">${ch.status}</span>
+            <span>${ch.configSummary || 'No token'}</span>
+          </div>
+          <div class="channelMeta">
+            <span>Last seen: ${ch.lastSeenAt || '—'}</span>
+            <span>${ch.lastError ? `Error: ${ch.lastError}` : ''}</span>
+          </div>
+        </div>
+      `,
+    )
+    .join('');
+}
+
+async function connectTelegram() {
+  const token = telegramToken?.value.trim();
+  const res = await api('/api/channels/telegram/connect', {
+    method: 'POST',
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) return;
+  await refreshChannels();
+}
+
+async function disconnectTelegram() {
+  const res = await api('/api/channels/telegram/disconnect', { method: 'POST' });
+  if (!res.ok) return;
+  await refreshChannels();
+}
+
+async function requestTelegramPairing() {
+  const chatId = telegramChatId?.value.trim();
+  if (!chatId) return;
+  const res = await api('/api/channels/telegram/pair', {
+    method: 'POST',
+    body: JSON.stringify({ chatId }),
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  if (telegramPairing) {
+    telegramPairing.textContent = JSON.stringify(data.request, null, 2);
+  }
+}
+
+async function approveTelegramPairing() {
+  const code = telegramApproveCode?.value.trim();
+  if (!code) return;
+  const res = await api('/api/channels/telegram/approve', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+  if (!res.ok) return;
+  const data = await res.json();
+  if (telegramPairing) {
+    telegramPairing.textContent = JSON.stringify(data.request, null, 2);
+  }
+}
+
+async function refreshRoutes() {
+  try {
+    const res = await api('/api/routes');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.routes = data.routes ?? [];
+    renderRoutes(state.routes);
+  } catch {}
+}
+
+function renderRoutes(routes = []) {
+  if (!routeList) return;
+  routeList.innerHTML = routes
+    .map(
+      (route) => `
+        <div class="routeItem" data-id="${route.id}">
+          <div class="routeItemHeader">
+            <strong>${route.channelId}</strong>
+            <span class="pill">${route.enabled ? 'enabled' : 'disabled'}</span>
+          </div>
+          <div class="channelMeta">
+            <span>Chat: ${route.chatId || 'any'}</span>
+            <span>Thread: ${route.threadId || 'any'}</span>
+            <span>Agent: ${route.targetAgentId}</span>
+          </div>
+          <div class="row">
+            <button class="routeToggle">${route.enabled ? 'Disable' : 'Enable'}</button>
+          </div>
+        </div>
+      `,
+    )
+    .join('');
+  if (!routes.length) routeList.innerHTML = '<div>No routes yet</div>';
+}
+
+async function addRouteRule() {
+  const channelId = routeChannel?.value;
+  if (!channelId) return;
+  const res = await api('/api/routes', {
+    method: 'POST',
+    body: JSON.stringify({
+      channelId,
+      chatId: routeChatId?.value.trim() || null,
+      threadId: routeThreadId?.value.trim() || null,
+      targetAgentId: routeAgent?.value || 'main',
+      enabled: true,
+    }),
+  });
+  if (!res.ok) return;
+  routeChatId.value = '';
+  routeThreadId.value = '';
+  await refreshRoutes();
+}
+
+async function toggleRoute(id, enabled) {
+  const res = await api(`/api/routes/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) return;
+  await refreshRoutes();
+}
+
+async function refreshInbox() {
+  try {
+    const res = await api('/api/channels/inbox');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.inbox = data.inbox ?? [];
+    renderInbox(state.inbox);
+  } catch {}
+}
+
+function renderInbox(items = []) {
+  if (!channelInbox) return;
+  channelInbox.innerHTML = items
+    .map(
+      (item) => `
+        <div class="inboxItem">
+          <div class="routeItemHeader">
+            <strong>${item.channelId}</strong>
+            <span class="pill">${item.status}</span>
+          </div>
+          <div class="channelMeta">
+            <span>Chat: ${item.chatId}</span>
+            <span>Thread: ${item.threadId || '—'}</span>
+            <span>Agent: ${item.assignedAgentId || 'Unassigned'}</span>
+          </div>
+          <div>${item.preview}</div>
+        </div>
+      `,
+    )
+    .join('');
+  if (!items.length) channelInbox.innerHTML = '<div>No inbox items</div>';
 }
 
 async function approvePairing() {
@@ -727,6 +921,22 @@ installSkillBtn.addEventListener('click', installSkill);
 disableSkillBtn.addEventListener('click', disableSkill);
 removeSkillBtn.addEventListener('click', removeSkill);
 
+telegramConnect?.addEventListener('click', connectTelegram);
+telegramDisconnect?.addEventListener('click', disconnectTelegram);
+telegramPair?.addEventListener('click', requestTelegramPairing);
+telegramApprove?.addEventListener('click', approveTelegramPairing);
+routeAdd?.addEventListener('click', addRouteRule);
+
+routeList?.addEventListener('click', (e) => {
+  const card = e.target.closest('.routeItem');
+  if (!card) return;
+  if (!e.target.classList.contains('routeToggle')) return;
+  const id = card.dataset.id;
+  const route = state.routes.find((r) => r.id === id);
+  if (!route) return;
+  toggleRoute(id, !route.enabled);
+});
+
 tabRequests.addEventListener('click', () => refreshPermissions('requests'));
 tabGrants.addEventListener('click', () => refreshPermissions('grants'));
 tabDenied.addEventListener('click', () => refreshPermissions('denied'));
@@ -800,4 +1010,7 @@ refreshStatus();
 refreshPairingList();
 refreshSkills();
 refreshPermissions();
+refreshChannels();
+refreshRoutes();
+refreshInbox();
 refreshAudit();

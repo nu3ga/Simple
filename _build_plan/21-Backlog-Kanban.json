@@ -51,6 +51,7 @@
     "Add E2E tests for vertical slice",
     "Write docs: Security + Pairing + Audit",
     "Write docs: Channels + Troubleshooting",
-    "Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)"
+    "Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)",
+    "Channels thin slice: Telegram integration + routing + inbox + audit events"
   ]
 }

@@ -80,6 +80,54 @@
       </section>
 
       <section class="card">
+        <h2>Integrations</h2>
+        <div id="channelGallery" class="grid"></div>
+        <div class="card nested">
+          <h3>Telegram</h3>
+          <div class="row">
+            <label>Bot token</label>
+            <input id="telegramToken" type="password" placeholder="123456:ABC-DEF" />
+            <button id="telegramConnect">Connect</button>
+            <button id="telegramDisconnect">Disconnect</button>
+          </div>
+          <div class="row">
+            <label>Chat ID</label>
+            <input id="telegramChatId" placeholder="123456789" />
+            <button id="telegramPair">Request pairing</button>
+            <label>Approve code</label>
+            <input id="telegramApproveCode" placeholder="123456" />
+            <button id="telegramApprove">Approve</button>
+          </div>
+          <pre id="telegramPairing"></pre>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Routing rules</h2>
+        <div class="row">
+          <label>Channel</label>
+          <select id="routeChannel">
+            <option value="telegram">telegram</option>
+          </select>
+          <label>Chat ID</label>
+          <input id="routeChatId" placeholder="123456789" />
+          <label>Thread ID</label>
+          <input id="routeThreadId" placeholder="(optional)" />
+          <label>Agent</label>
+          <select id="routeAgent">
+            <option value="main">main</option>
+          </select>
+          <button id="routeAdd">Add route</button>
+        </div>
+        <div id="routeList"></div>
+      </section>
+
+      <section class="card">
+        <h2>Channel Inbox</h2>
+        <div id="channelInbox"></div>
+      </section>
+
+      <section class="card">
         <h2>Audit</h2>
         <div class="row">
           <input id="auditSearch" placeholder="Search action/target/text" aria-label="Search audit events" />

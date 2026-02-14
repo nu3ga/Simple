@@ -8,6 +8,39 @@ button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; paddin
 .stack { display: grid; gap: 8px; margin-top: 8px; }
 .card.nested { background: #0b1220; border-color: #334155; }
 
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+
+.channelCard {
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  padding: 12px;
+  background: #0f172a;
+  display: grid;
+  gap: 8px;
+}
+
+.channelMeta { display: flex; gap: 8px; flex-wrap: wrap; color: #94a3b8; font-size: 0.85rem; }
+
+.routeItem, .inboxItem {
+  border: 1px solid #1f2937;
+  border-radius: 12px;
+  padding: 10px;
+  background: #0f172a;
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.routeItemHeader { display: flex; justify-content: space-between; gap: 8px; }
+
+.pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #111827;
+  border: 1px solid #334155;
+  font-size: 0.75rem;
+}
+
 button:focus-visible, input:focus-visible, select:focus-visible, .auditRow:focus-visible {
   outline: 2px solid #60a5fa;
   outline-offset: 2px;

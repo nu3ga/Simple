@@ -6,6 +6,10 @@
 ## Skills
 - [Install skills](./skills/install.md)
 
+## Channels
+- [Channels overview](./channels/index.md)
+- [Telegram](./channels/telegram.md)
+
 ## Security
 - [Permissions](./security/permissions.md)
 - [Audit log](./security/audit.md)
@@ -13,6 +17,7 @@
 ## Troubleshooting
 - [Gateway](./troubleshooting/gateway.md)
 - [Permissions](./troubleshooting/permissions.md)
+- [Channels](./troubleshooting/channels.md)
 
 ## Reference
 - [Project Bible](../PROJECT_BIBLE.md)

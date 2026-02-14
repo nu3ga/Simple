@@ -55,3 +55,4 @@
 6. Write docs: Security + Pairing + Audit
 7. Write docs: Channels + Troubleshooting
 8. Implement Skills install safe flow (ClawHub + local bundle validation + signature stub)
+9. Channels thin slice: Telegram integration + routing + inbox + audit events

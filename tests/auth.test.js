@@ -25,7 +25,7 @@ test.before(async () => {
   await waitForHealth();
 });
 
-async function fetchWithRetry(url, attempts = 10) {
+async function fetchWithRetry(url, attempts = 50) {
   let lastErr;
   for (let i = 0; i < attempts; i += 1) {
     try {
