@@ -3,11 +3,26 @@
 Automations let you schedule or trigger action plans. v1 supports schedule and webhook triggers with approval gates and audit trails.
 
 ## Triggers
-### Schedule
+### Schedule (cron)
 ```json
 { "kind": "schedule", "cron": "0 9 * * *", "timezone": "Europe/Riga" }
 ```
-- Uses cron-parser + Luxon for DST-safe scheduling.
+
+### Schedule (at)
+```json
+{ "kind": "at", "at": "2026-02-20T09:30:00", "timezone": "Europe/Riga" }
+```
+- Single-run timestamp.
+- After firing once, `nextRunAt` becomes `null`.
+
+### Schedule (every)
+```json
+{ "kind": "every", "every": "10m", "timezone": "Europe/Riga", "anchorAt": "2026-02-15T10:00:00Z" }
+```
+- Supported interval units: `s`, `m`, `h`, `d` (examples: `30s`, `10m`, `2h`, `1d`).
+- If `anchorAt` is omitted, it is set at creation time.
+
+- Uses cron-parser + Luxon for DST-safe scheduling and timezone-aware next-run computation.
 - `nextRunAt` and `lastRunAt` are persisted in SQLite.
 - On boot, `nextRunAt` is recomputed only when missing/invalid.
 - Runs never overlap: maxConcurrency=1 per automation; overlapping runs are skipped with audit metadata.

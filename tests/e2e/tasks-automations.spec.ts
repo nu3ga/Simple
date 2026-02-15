@@ -218,3 +218,34 @@ test('Webhook alias (/hooks/wake) → approval gate + run + audit visibility', a
   const auditPayload = await audit.json();
   expect((auditPayload.events || []).some((evt: any) => evt.action === 'automations.webhook_alias_invoked')).toBe(true);
 });
+
+test('Schedule kind at (near future) → run created → audit visible', async () => {
+  const at = new Date(Date.now() + 2000).toISOString();
+  const create = await authedFetch('/api/automations', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'At e2e',
+      enabled: true,
+      trigger: { kind: 'at', at, timezone: 'UTC' },
+      actionPlan: { summary: 'single run', steps: ['once'], requestedScopes: [] },
+      approvalPolicy: 'never_ask',
+    }),
+  });
+  expect(create.status).toBe(200);
+  const created = await create.json();
+
+  const start = Date.now();
+  let runsCount = 0;
+  while (Date.now() - start < 25000) {
+    const runs = await authedFetch(`/api/automations/${created.automation.id}/runs`);
+    const payload = await runs.json();
+    runsCount = (payload.runs || []).length;
+    if (runsCount > 0) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  expect(runsCount).toBeGreaterThan(0);
+
+  const audit = await authedFetch(`/api/audit?actionPrefix=automations.run_&target=${encodeURIComponent(created.automation.id)}`);
+  const auditPayload = await audit.json();
+  expect((auditPayload.events || []).some((evt: any) => evt.action === 'automations.run_started')).toBe(true);
+});

@@ -38,11 +38,11 @@
 - Web-first UI flow for task board and automation create/detail/runs.
 
 ## Top 5 parity gaps remaining
-1. Schedule kinds `at` and `every` not yet implemented (current schedule path is cron-oriented).
-2. Cron CLI parity surface is not implemented.
-3. Upstream webhook naming parity (`/hooks/wake`, `/hooks/agent`) differs from current per-automation hook paths.
-4. Main vs isolated delivery modes parity is partial (no full delivery-mode matrix yet).
-5. Retention/ops knobs for runs/history are not yet exposed.
+1. Cron CLI parity surface is not implemented.
+2. Main vs isolated delivery modes parity is partial (no full delivery-mode matrix yet).
+3. Retention/ops knobs for runs/history are not yet exposed.
+4. Upstream endpoint/payload compatibility matrix still partial beyond wake/agent aliases.
+5. Scheduling UX still focused on API-first shape (UI wizard for `at/every` not yet added).
 
 ## 100× better upgrade shipped
 - **Dry-run mode with pinned Canvas diff preview**.
@@ -68,4 +68,12 @@
 - Test coverage added:
   - Integration: `tests/automations-webhook-api.test.js` (alias + approval + idempotency)
   - E2E: `tests/e2e/tasks-automations.spec.ts` (alias approval gate → run → audit visibility)
-- Remaining top gaps unchanged: schedule kinds `at/every`, cron CLI surface, full delivery-mode parity, retention knobs.
+
+## Drift Check (2026-02-15 schedule at/every pass)
+- Parity shipped: schedule kinds `at` and `every` added to trigger model and scheduler computation.
+- Evidence refs:
+  - Upstream docs: `docs/automation/cron-jobs.md` → “Schedules” (`at`, `every`, `cron`).
+  - Our implementation: `src/automations/scheduler.ts` (`computeNextRunAt`, `rehydrateSchedules`, loop selection by `nextRunAt`).
+- Persistence/rehydration: verified by integration coverage in `tests/automations-restart-persistence.test.js`.
+- DST/timezone safety: validated via `tests/automations-dst.test.js` using Luxon-backed paths.
+- Remaining top gaps: cron CLI surface, full delivery-mode parity, retention knobs, broader upstream payload compatibility.

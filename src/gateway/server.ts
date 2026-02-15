@@ -979,10 +979,16 @@ const server = http.createServer(async (req, res) => {
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const payload = JSON.parse(body || "{}");
+      const trigger = payload.trigger?.kind === "every"
+        ? {
+            ...payload.trigger,
+            anchorAt: payload.trigger.anchorAt ?? new Date().toISOString(),
+          }
+        : payload.trigger;
       const automation = createAutomation({
         name: payload.name,
         enabled: Boolean(payload.enabled ?? false),
-        trigger: payload.trigger,
+        trigger,
         actionPlan: payload.actionPlan ?? { summary: "", steps: [], requestedScopes: [] },
         approvalPolicy: payload.approvalPolicy ?? "always_ask",
       });
@@ -1170,13 +1176,16 @@ const server = http.createServer(async (req, res) => {
     req.on("data", (chunk) => (body += chunk));
     req.on("end", () => {
       const payload = JSON.parse(body || "{}");
+      if (payload.trigger?.kind === "every" && !payload.trigger.anchorAt) {
+        payload.trigger.anchorAt = new Date().toISOString();
+      }
       const automation = updateAutomation(id, payload);
       if (!automation) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "automation_not_found" }));
         return;
       }
-      if (automation.trigger.kind === "schedule") {
+      if (automation.trigger.kind !== "webhook") {
         updateAutomation(id, { nextRunAt: computeNextRunAt(automation.trigger) });
       }
       writeAuditEvent({

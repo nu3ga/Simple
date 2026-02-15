@@ -6,6 +6,8 @@ import { writeAuditEvent } from "../audit/audit-log.js";
 
 export type AutomationTrigger =
   | { kind: "schedule"; cron: string; timezone: string }
+  | { kind: "at"; at: string; timezone: string }
+  | { kind: "every"; every: string; timezone: string; anchorAt?: string }
   | { kind: "webhook"; path: string; secretRef: string; rateLimit: string };
 
 export type Automation = {
@@ -39,11 +41,52 @@ const LOOP_MS = 10_000;
 let loopHandle: NodeJS.Timeout | null = null;
 const running = new Set<string>();
 
+function parseEveryToMs(every: string): number | null {
+  const match = /^\s*(\d+)\s*([smhd])\s*$/i.exec(every || "");
+  if (!match) return null;
+  const value = Number(match[1]);
+  const unit = match[2].toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (unit === "s") return value * 1000;
+  if (unit === "m") return value * 60 * 1000;
+  if (unit === "h") return value * 60 * 60 * 1000;
+  if (unit === "d") return value * 24 * 60 * 60 * 1000;
+  return null;
+}
+
 export function computeNextRunAt(trigger: AutomationTrigger, from = new Date()): string | null {
-  if (trigger.kind !== "schedule") return null;
-  const start = DateTime.fromJSDate(from, { zone: trigger.timezone });
-  const interval = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone, currentDate: start.toJSDate() });
-  return interval.next().toDate().toISOString();
+  if (trigger.kind === "schedule") {
+    const start = DateTime.fromJSDate(from, { zone: trigger.timezone });
+    const interval = CronExpressionParser.parse(trigger.cron, { tz: trigger.timezone, currentDate: start.toJSDate() });
+    return interval.next().toDate().toISOString();
+  }
+
+  if (trigger.kind === "at") {
+    const atUtc = DateTime.fromISO(trigger.at, { zone: trigger.timezone }).toUTC();
+    if (!atUtc.isValid) return null;
+    const fromUtc = DateTime.fromJSDate(from).toUTC();
+    return atUtc > fromUtc ? atUtc.toISO() : null;
+  }
+
+  if (trigger.kind === "every") {
+    const intervalMs = parseEveryToMs(trigger.every);
+    if (!intervalMs) return null;
+
+    const zone = trigger.timezone || "UTC";
+    const anchor = trigger.anchorAt
+      ? DateTime.fromISO(trigger.anchorAt, { zone })
+      : DateTime.fromJSDate(from, { zone });
+    if (!anchor.isValid) return null;
+
+    const fromZ = DateTime.fromJSDate(from, { zone });
+    if (fromZ < anchor) return anchor.toUTC().toISO();
+
+    const elapsed = fromZ.toMillis() - anchor.toMillis();
+    const steps = Math.floor(elapsed / intervalMs) + 1;
+    return anchor.plus({ milliseconds: steps * intervalMs }).toUTC().toISO();
+  }
+
+  return null;
 }
 
 export function startScheduler() {
@@ -58,7 +101,7 @@ export function stopScheduler() {
 }
 
 export function ensureScheduleNextRun(automation: Automation) {
-  if (automation.trigger.kind !== "schedule") return;
+  if (automation.trigger.kind === "webhook") return;
   if (automation.nextRunAt) return;
   const nextRunAt = computeNextRunAt(automation.trigger);
   const db = getDb();
@@ -71,10 +114,9 @@ export function rehydrateSchedules() {
   const rows = db.prepare("SELECT * FROM automations WHERE enabled = 1").all();
   rows.forEach((row: any) => {
     const trigger = JSON.parse(row.trigger);
-    if (trigger.kind === "schedule") {
-      const nextRunAt = row.nextRunAt && !Number.isNaN(Date.parse(row.nextRunAt)) ? row.nextRunAt : computeNextRunAt(trigger);
-      db.prepare("UPDATE automations SET nextRunAt = ? WHERE id = ?").run(nextRunAt, row.id);
-    }
+    if (trigger.kind === "webhook") return;
+    const nextRunAt = row.nextRunAt && !Number.isNaN(Date.parse(row.nextRunAt)) ? row.nextRunAt : computeNextRunAt(trigger);
+    db.prepare("UPDATE automations SET nextRunAt = ? WHERE id = ?").run(nextRunAt, row.id);
   });
 }
 
@@ -82,9 +124,7 @@ function runTick() {
   initDb();
   const db = getDb();
   const now = new Date().toISOString();
-  const due = db
-    .prepare("SELECT * FROM automations WHERE enabled = 1 AND trigger LIKE '%\"kind\":\"schedule\"%' AND nextRunAt <= ?")
-    .all(now);
+  const due = db.prepare("SELECT * FROM automations WHERE enabled = 1 AND nextRunAt IS NOT NULL AND nextRunAt <= ?").all(now);
 
   due.forEach((row: any) => {
     if (running.has(row.id)) {
