@@ -59,4 +59,13 @@
 ## Drift Check (2026-02-15 verification pass)
 - Upstream-aligned behaviors shipped: persistent scheduler/runs, approval gates, webhook idempotency/rate-limit, audit traces, and web UI task/automation flows.
 - Dry-run upgrade shipped and validated in both integration and E2E.
-- Remaining drift is concentrated in schedule breadth (`at`/`every`), CLI parity, and webhook naming parity.
+- Remaining drift is concentrated in schedule breadth (`at`/`every`) and CLI parity.
+
+## Drift Check (2026-02-15 webhook alias compatibility pass)
+- Parity shipped: upstream-compatible alias endpoints `POST /hooks/wake` and `POST /hooks/agent` now route into the same internal webhook dispatcher used by per-automation paths.
+- Security invariants kept: loopback guard, token auth, idempotency replay window, rate-limit, and approval enforcement are shared (single dispatch path in `src/gateway/server.ts` via `dispatchWebhookRun`).
+- Audit improvements: alias-specific actions (`automations.webhook_alias_invoked`, `automations.webhook_alias_unresolved`) plus `aliasUsed`/`endpoint` metadata on run events.
+- Test coverage added:
+  - Integration: `tests/automations-webhook-api.test.js` (alias + approval + idempotency)
+  - E2E: `tests/e2e/tasks-automations.spec.ts` (alias approval gate → run → audit visibility)
+- Remaining top gaps unchanged: schedule kinds `at/every`, cron CLI surface, full delivery-mode parity, retention knobs.

@@ -159,6 +159,149 @@ function buildDryRunDiff(automation: any) {
   return { before: JSON.stringify(before, null, 2), after: JSON.stringify(after, null, 2) };
 }
 
+function getWebhookToken(req: http.IncomingMessage) {
+  if (req.headers.authorization?.startsWith("Bearer ")) {
+    return req.headers.authorization.slice("Bearer ".length);
+  }
+  return req.headers["x-openclaw-token"]?.toString();
+}
+
+function webhookSecret(trigger: { secretRef?: string }) {
+  const secretRef = trigger.secretRef ?? "";
+  return secretRef.startsWith("secret:") ? secretRef.replace("secret:", "") : secretRef;
+}
+
+function resolveAliasAutomation(reqPath: string, body: any, req: http.IncomingMessage): { automation: any | null; strategy: string } {
+  const params = new URL(req.url ?? reqPath, `http://${host}:${port}`).searchParams;
+  const automationId = body?.automationId ?? body?.id ?? params.get("automationId") ?? params.get("id");
+  if (typeof automationId === "string" && automationId.trim()) {
+    return { automation: getAutomation(automationId.trim()), strategy: "automationId" };
+  }
+
+  const webhookPath = body?.webhookPath ?? body?.path ?? params.get("webhookPath") ?? params.get("path");
+  if (typeof webhookPath === "string" && webhookPath.trim()) {
+    return { automation: findAutomationByWebhookPath(webhookPath.trim()), strategy: "webhookPath" };
+  }
+
+  return { automation: null, strategy: "none" };
+}
+
+function dispatchWebhookRun(args: {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  automation: any;
+  endpoint: string;
+  aliasUsed: boolean;
+}) {
+  const { req, res, automation, endpoint, aliasUsed } = args;
+  const secret = webhookSecret(automation.trigger);
+  const provided = getWebhookToken(req);
+  if (!secret || provided !== secret) {
+    res.writeHead(401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "unauthorized" }));
+    return;
+  }
+
+  const rate = parseRateLimit(automation.trigger.rateLimit);
+  if (rate) {
+    const nowMs = Date.now();
+    const state = webhookRateState.get(automation.id) ?? { windowStart: nowMs, count: 0 };
+    if (nowMs - state.windowStart > rate.windowMs) {
+      state.windowStart = nowMs;
+      state.count = 0;
+    }
+    state.count += 1;
+    webhookRateState.set(automation.id, state);
+    if (state.count > rate.count) {
+      res.writeHead(429, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "rate_limited" }));
+      return;
+    }
+  }
+
+  const idemKey = req.headers["idempotency-key"]?.toString() || new URL(req.url ?? "", `http://${host}:${port}`).searchParams.get("idempotencyKey");
+  pruneIdempotency(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+  if (idemKey) {
+    const existing = findIdempotency(automation.id, idemKey);
+    if (existing) {
+      const run = getRun(existing.runId);
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "automations.run_succeeded",
+        target: automation.id,
+        correlationId: existing.correlationId,
+        meta: { idempotent_replay: true, aliasUsed, endpoint },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ runId: existing.runId, status: run?.status ?? "unknown", correlationId: existing.correlationId }));
+      return;
+    }
+  }
+
+  const correlationId = `trace:${crypto.randomUUID()}`;
+  const policy = evaluateApprovalPolicy(automation.approvalPolicy, automation.actionPlan.requestedScopes || []);
+  const approvals = listApprovals().filter((item) => item.subject?.automationId === automation.id);
+  const approved = approvals.some((item) => item.status === "approved");
+  if (policy.requiresApproval && !approved) {
+    if (!approvals.some((item) => item.status === "pending")) {
+      createApproval({
+        kind: "automation",
+        subject: { automationId: automation.id },
+        requestedScopes: automation.actionPlan.requestedScopes || [],
+        policy: automation.approvalPolicy,
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "approvals.requested",
+        target: automation.id,
+        correlationId,
+        meta: { reason: policy.reason, aliasUsed, endpoint },
+      });
+    }
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "approval_required", correlationId }));
+    return;
+  }
+
+  const runId = `run:${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  createRun({
+    id: runId,
+    automationId: automation.id,
+    status: "running",
+    startedAt: now,
+    correlationId,
+    executionMode: "live",
+    idempotencyKey: idemKey ?? null,
+  });
+  if (idemKey) recordIdempotency(automation.id, idemKey, runId, correlationId);
+  writeAuditEvent({
+    id: crypto.randomUUID(),
+    at: now,
+    actor: { kind: "system", id: "system" },
+    action: "automations.run_started",
+    target: automation.id,
+    correlationId,
+    meta: { aliasUsed, endpoint },
+  });
+  updateRun(runId, { status: "succeeded", finishedAt: new Date().toISOString(), summary: "Webhook run completed" });
+  writeAuditEvent({
+    id: crypto.randomUUID(),
+    at: new Date().toISOString(),
+    actor: { kind: "system", id: "system" },
+    action: "automations.run_succeeded",
+    target: automation.id,
+    correlationId,
+    meta: { aliasUsed, endpoint },
+  });
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ runId, correlationId }));
+}
+
 const server = http.createServer(async (req, res) => {
   setSecurityHeaders(res);
   setCors(res, req);
@@ -1086,6 +1229,53 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if ((reqPath === "/hooks/wake" || reqPath === "/hooks/agent") && req.method === "POST") {
+    if (!isLoopback(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "loopback_only" }));
+      return;
+    }
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      let payload: any = {};
+      try {
+        payload = JSON.parse(body || "{}");
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "invalid_json" }));
+        return;
+      }
+      const resolved = resolveAliasAutomation(reqPath, payload, req);
+      const correlationId = `trace:${crypto.randomUUID()}`;
+      if (!resolved.automation || resolved.automation.trigger?.kind !== "webhook") {
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "automations.webhook_alias_unresolved",
+          target: reqPath,
+          correlationId,
+          meta: { endpoint: reqPath, strategy: resolved.strategy },
+        });
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "automation_not_found", correlationId }));
+        return;
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "automations.webhook_alias_invoked",
+        target: resolved.automation.id,
+        correlationId,
+        meta: { endpoint: reqPath, strategy: resolved.strategy, aliasUsed: true },
+      });
+      dispatchWebhookRun({ req, res, automation: resolved.automation, endpoint: reqPath, aliasUsed: true });
+    });
+    return;
+  }
+
   if (reqPath?.startsWith("/hooks/") && req.method === "POST") {
     if (!isLoopback(req)) {
       res.writeHead(403, { "Content-Type": "application/json" });
@@ -1098,112 +1288,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: "automation_not_found" }));
       return;
     }
-    const tokenHeader = req.headers.authorization?.startsWith("Bearer ")
-      ? req.headers.authorization.slice("Bearer ".length)
-      : req.headers["x-openclaw-token"];
-    const secret = automation.trigger.secretRef?.startsWith("secret:")
-      ? automation.trigger.secretRef.replace("secret:", "")
-      : automation.trigger.secretRef;
-    if (!secret || tokenHeader !== secret) {
-      res.writeHead(401, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "unauthorized" }));
-      return;
-    }
-    const rate = parseRateLimit(automation.trigger.rateLimit);
-    if (rate) {
-      const now = Date.now();
-      const state = webhookRateState.get(automation.id) ?? { windowStart: now, count: 0 };
-      if (now - state.windowStart > rate.windowMs) {
-        state.windowStart = now;
-        state.count = 0;
-      }
-      state.count += 1;
-      webhookRateState.set(automation.id, state);
-      if (state.count > rate.count) {
-        res.writeHead(429, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "rate_limited" }));
-        return;
-      }
-    }
-
-    const idemKey = req.headers["idempotency-key"]?.toString() || new URL(req.url ?? "", `http://${host}:${port}`).searchParams.get("idempotencyKey");
-    pruneIdempotency(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-    if (idemKey) {
-      const existing = findIdempotency(automation.id, idemKey);
-      if (existing) {
-        const run = getRun(existing.runId);
-        writeAuditEvent({
-          id: crypto.randomUUID(),
-          at: new Date().toISOString(),
-          actor: { kind: "system", id: "system" },
-          action: "automations.run_succeeded",
-          target: automation.id,
-          correlationId: existing.correlationId,
-          meta: { idempotent_replay: true },
-        });
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ runId: existing.runId, status: run?.status ?? "unknown", correlationId: existing.correlationId }));
-        return;
-      }
-    }
-
-    const policy = evaluateApprovalPolicy(automation.approvalPolicy, automation.actionPlan.requestedScopes || []);
-    const approvals = listApprovals().filter((item) => item.subject?.automationId === automation.id);
-    const approved = approvals.some((item) => item.status === "approved");
-    if (policy.requiresApproval && !approved) {
-      if (!approvals.some((item) => item.status === "pending")) {
-        createApproval({
-          kind: "automation",
-          subject: { automationId: automation.id },
-          requestedScopes: automation.actionPlan.requestedScopes || [],
-          policy: automation.approvalPolicy,
-        });
-        writeAuditEvent({
-          id: crypto.randomUUID(),
-          at: new Date().toISOString(),
-          actor: { kind: "system", id: "system" },
-          action: "approvals.requested",
-          target: automation.id,
-          meta: { reason: policy.reason },
-        });
-      }
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "approval_required" }));
-      return;
-    }
-
-    const correlationId = `trace:${crypto.randomUUID()}`;
-    const runId = `run:${crypto.randomUUID()}`;
-    const now = new Date().toISOString();
-    createRun({
-      id: runId,
-      automationId: automation.id,
-      status: "running",
-      startedAt: now,
-      correlationId,
-      executionMode: "live",
-      idempotencyKey: idemKey ?? null,
-    });
-    if (idemKey) recordIdempotency(automation.id, idemKey, runId, correlationId);
-    writeAuditEvent({
-      id: crypto.randomUUID(),
-      at: now,
-      actor: { kind: "system", id: "system" },
-      action: "automations.run_started",
-      target: automation.id,
-      correlationId,
-    });
-    updateRun(runId, { status: "succeeded", finishedAt: new Date().toISOString(), summary: "Webhook run completed" });
-    writeAuditEvent({
-      id: crypto.randomUUID(),
-      at: new Date().toISOString(),
-      actor: { kind: "system", id: "system" },
-      action: "automations.run_succeeded",
-      target: automation.id,
-      correlationId,
-    });
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ runId, correlationId }));
+    dispatchWebhookRun({ req, res, automation, endpoint: reqPath, aliasUsed: false });
     return;
   }
 

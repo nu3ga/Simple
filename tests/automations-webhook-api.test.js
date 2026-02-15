@@ -85,3 +85,57 @@ test("webhook trigger respects idempotency", async () => {
   const events = queryAuditEvents({ actionPrefix: "automations.run_", limit: 20 }).events;
   assert.ok(events.some((evt) => evt.meta?.idempotent_replay));
 });
+
+test("alias endpoints route to same dispatcher with idempotency and approval", async () => {
+  const createRes = await api("/api/automations", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Alias webhook demo",
+      enabled: true,
+      trigger: { kind: "webhook", path: "/hooks/automations/alias-demo", secretRef: "secret:aliastoken", rateLimit: "10/min" },
+      actionPlan: { summary: "", steps: ["run"], requestedScopes: ["exec.run"] },
+      approvalPolicy: "always_ask",
+    }),
+  });
+  assert.equal(createRes.status, 200);
+  const created = await createRes.json();
+
+  const blocked = await fetch(`http://127.0.0.1:${port}/hooks/wake`, {
+    method: "POST",
+    headers: { "x-openclaw-token": "aliastoken", "Content-Type": "application/json" },
+    body: JSON.stringify({ automationId: created.automation.id }),
+  });
+  assert.equal(blocked.status, 403);
+
+  const approvals = await api("/api/approvals");
+  const approvalPayload = await approvals.json();
+  const pending = approvalPayload.approvals.find((a) => a.subject?.automationId === created.automation.id && a.status === "pending");
+  assert.ok(pending);
+
+  const decide = await api(`/api/approvals/${pending.id}/decide`, {
+    method: "POST",
+    body: JSON.stringify({ decision: "approved" }),
+  });
+  assert.equal(decide.status, 200);
+
+  const first = await fetch(`http://127.0.0.1:${port}/hooks/agent`, {
+    method: "POST",
+    headers: { "x-openclaw-token": "aliastoken", "Idempotency-Key": "alias-1", "Content-Type": "application/json" },
+    body: JSON.stringify({ automationId: created.automation.id }),
+  });
+  assert.equal(first.status, 200);
+
+  const replay = await fetch(`http://127.0.0.1:${port}/hooks/agent`, {
+    method: "POST",
+    headers: { "x-openclaw-token": "aliastoken", "Idempotency-Key": "alias-1", "Content-Type": "application/json" },
+    body: JSON.stringify({ automationId: created.automation.id }),
+  });
+  assert.equal(replay.status, 200);
+
+  const runsRes = await api(`/api/automations/${created.automation.id}/runs`);
+  const runsPayload = await runsRes.json();
+  assert.equal(runsPayload.runs.length, 1);
+
+  const aliasAudit = queryAuditEvents({ actionPrefix: "automations.webhook_alias_", limit: 20 }).events;
+  assert.ok(aliasAudit.some((evt) => evt.action === "automations.webhook_alias_invoked"));
+});

@@ -170,3 +170,51 @@ test('Dry-run → Canvas generated with diff block and pinned=true', async () =>
   expect(canvasPayload.doc.pinned).toBe(true);
   expect(canvasPayload.doc.blocks.some((b: any) => b.type === 'diff')).toBe(true);
 });
+
+test('Webhook alias (/hooks/wake) → approval gate + run + audit visibility', async () => {
+  const create = await authedFetch('/api/automations', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Alias e2e',
+      enabled: true,
+      trigger: { kind: 'webhook', path: '/hooks/automations/alias-e2e', secretRef: 'secret:alias-e2e', rateLimit: '10/min' },
+      actionPlan: { summary: 'do high-risk thing', steps: ['run'], requestedScopes: ['exec.run'] },
+      approvalPolicy: 'always_ask',
+    }),
+  });
+  expect(create.status).toBe(200);
+  const created = await create.json();
+
+  const blocked = await fetch(`http://127.0.0.1:${port}/hooks/wake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-openclaw-token': 'alias-e2e' },
+    body: JSON.stringify({ automationId: created.automation.id }),
+  });
+  expect(blocked.status).toBe(403);
+
+  const approvals = await authedFetch('/api/approvals');
+  const approvalsPayload = await approvals.json();
+  const pending = (approvalsPayload.approvals || []).find((a: any) => a.subject?.automationId === created.automation.id && a.status === 'pending');
+  expect(Boolean(pending)).toBe(true);
+
+  const decided = await authedFetch(`/api/approvals/${pending.id}/decide`, {
+    method: 'POST',
+    body: JSON.stringify({ decision: 'approved' }),
+  });
+  expect(decided.status).toBe(200);
+
+  const run = await fetch(`http://127.0.0.1:${port}/hooks/wake`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-openclaw-token': 'alias-e2e' },
+    body: JSON.stringify({ automationId: created.automation.id }),
+  });
+  expect(run.status).toBe(200);
+
+  const runs = await authedFetch(`/api/automations/${created.automation.id}/runs`);
+  const runsPayload = await runs.json();
+  expect((runsPayload.runs || []).length).toBe(1);
+
+  const audit = await authedFetch('/api/audit?actionPrefix=automations.webhook_alias_');
+  const auditPayload = await audit.json();
+  expect((auditPayload.events || []).some((evt: any) => evt.action === 'automations.webhook_alias_invoked')).toBe(true);
+});

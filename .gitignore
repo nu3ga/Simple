@@ -12,3 +12,6 @@ releases/
 .vscode/
 .idea/
 memory/
+test-results/
+playwright-report/
+undefined/

@@ -9,6 +9,11 @@
 - Verify token sent via `Authorization: Bearer <token>` or `x-openclaw-token`.
 - Ensure `secretRef` matches the token (strip `secret:` prefix).
 
+## Alias endpoint returns 404
+- For `/hooks/wake` or `/hooks/agent`, pass `automationId` (or `id`) in JSON body/query.
+- Alternative: pass `webhookPath`/`path` that matches an existing webhook automation trigger path.
+- Check audit for `automations.webhook_alias_unresolved`.
+
 ## Webhook returns 403
 - Loopback-only enforcement: call from `127.0.0.1` unless you have a secure tunnel.
 - Approval required: check `/approvals` for pending requests.
