@@ -20,6 +20,17 @@ async function waitForHealth() {
   throw new Error('gateway_not_ready');
 }
 
+async function authedFetch(pathname: string, init: RequestInit = {}) {
+  return fetch(`http://127.0.0.1:${port}${pathname}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      ...(init.headers || {}),
+    },
+  });
+}
+
 test.beforeAll(async () => {
   stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-e2e-tasks-'));
   proc = spawn('node', ['--import', 'tsx', 'src/gateway/server.ts'], {
@@ -41,18 +52,31 @@ test.afterAll(async () => {
   proc?.kill();
 });
 
-test('telegram inbound creates task on board', async ({ page }) => {
-  await fetch(`http://127.0.0.1:${port}/api/channels/telegram/mock-inbound`, {
+test('Telegram inbound → task appears in Inbox', async ({ page }) => {
+  const first = await authedFetch('/api/channels/telegram/mock-inbound', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ chatId: '123', text: 'Need to schedule shipment' }),
   });
+  expect(first.status).toBe(403);
+  const blocked = await first.json();
+
+  const approve = await authedFetch('/api/channels/telegram/approve', {
+    method: 'POST',
+    body: JSON.stringify({ code: blocked.request.code }),
+  });
+  expect(approve.status).toBe(200);
+
+  const second = await authedFetch('/api/channels/telegram/mock-inbound', {
+    method: 'POST',
+    body: JSON.stringify({ chatId: '123', text: 'Need to schedule shipment' }),
+  });
+  expect(second.status).toBe(200);
 
   await page.goto(`http://127.0.0.1:${port}/tasks?token=${token}`);
   await expect(page.locator('#tasksInbox')).toContainText('Need to schedule shipment');
 });
 
-test('automation builder approval gate then run', async ({ page }) => {
+test('Automation create → approval gate → schedule + run history', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/automations/new?token=${token}`);
   await page.fill('#autoName', 'High risk automation');
   await page.fill('#autoCron', '*/5 * * * *');
@@ -61,14 +85,88 @@ test('automation builder approval gate then run', async ({ page }) => {
   await page.fill('#autoScopes', 'exec.run');
   await page.selectOption('#autoPolicy', 'never_ask');
   await page.click('#autoCreate');
-  await page.waitForURL(/\/automations\//);
+  await page.waitForURL((url) => /\/automations\/(?!new(?:\?|$))/.test(url.pathname + url.search));
   const detailUrl = page.url();
+
+  await expect(page.locator('#autoMeta')).toContainText('disabled');
 
   await page.goto(`http://127.0.0.1:${port}/approvals?token=${token}`);
   await page.click('#tabOther');
   await page.click('button[data-action="approve-automation"]');
 
   await page.goto(detailUrl);
+  await page.click('#autoEnable');
+  await expect(page.locator('#autoMeta')).toContainText('next:');
+
   await page.click('#autoRun');
   await expect(page.locator('#autoRuns')).toContainText('succeeded');
+});
+
+test('Webhook trigger idempotency replay creates a single run', async () => {
+  const create = await authedFetch('/api/automations', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Webhook idem automation',
+      enabled: true,
+      trigger: { kind: 'webhook', path: '/hooks/automations/e2e-idem', secretRef: 'secret:e2e', rateLimit: '10/min' },
+      actionPlan: { summary: 'demo', steps: ['one'], requestedScopes: [] },
+      approvalPolicy: 'never_ask',
+    }),
+  });
+  expect(create.status).toBe(200);
+  const created = await create.json();
+
+  const first = await fetch(`http://127.0.0.1:${port}/hooks/automations/e2e-idem`, {
+    method: 'POST',
+    headers: { 'x-openclaw-token': 'e2e', 'Idempotency-Key': 'replay-me' },
+  });
+  expect(first.status).toBe(200);
+
+  const replay = await fetch(`http://127.0.0.1:${port}/hooks/automations/e2e-idem`, {
+    method: 'POST',
+    headers: { 'x-openclaw-token': 'e2e', 'Idempotency-Key': 'replay-me' },
+  });
+  expect(replay.status).toBe(200);
+
+  const runs = await authedFetch(`/api/automations/${created.automation.id}/runs`);
+  expect(runs.status).toBe(200);
+  const runsPayload = await runs.json();
+  expect((runsPayload.runs || []).length).toBe(1);
+});
+
+test('Dry-run → Canvas generated with diff block and pinned=true', async () => {
+  const create = await authedFetch('/api/automations', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Dry run e2e',
+      enabled: true,
+      trigger: { kind: 'schedule', cron: '*/5 * * * *', timezone: 'UTC' },
+      actionPlan: { summary: 'simulate', steps: ['compare'], requestedScopes: ['exec.run'] },
+      approvalPolicy: 'always_ask',
+    }),
+  });
+  expect(create.status).toBe(200);
+  const created = await create.json();
+
+  const approvals = await authedFetch('/api/approvals');
+  const approvalsPayload = await approvals.json();
+  const pending = (approvalsPayload.approvals || []).find((a: any) => a.subject?.automationId === created.automation.id && a.status === 'pending');
+  if (pending) {
+    const decide = await authedFetch(`/api/approvals/${pending.id}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: 'approved' }),
+    });
+    expect(decide.status).toBe(200);
+  }
+
+  const dry = await authedFetch(`/api/automations/${created.automation.id}/dry-run`, { method: 'POST' });
+  expect(dry.status).toBe(200);
+  const payload = await dry.json();
+  expect(payload.canvasId).toBeTruthy();
+
+  const canvas = await authedFetch(`/api/canvas/${payload.canvasId}`);
+  expect(canvas.status).toBe(200);
+  const canvasPayload = await canvas.json();
+  expect(canvasPayload.doc.pinned).toBe(true);
+  expect(canvasPayload.doc.blocks.some((b: any) => b.type === 'diff')).toBe(true);
 });

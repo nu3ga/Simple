@@ -37,6 +37,7 @@ Approvals never bypass permissions. If approval is required and not granted, run
 ## Dry-run mode (100× better, security-safe)
 - Endpoint: `POST /api/automations/:id/dry-run`
 - Behavior: executes a sandboxed simulation only (no side effects, no outbound calls).
+- **Dry-run never performs external actions.**
 - Output: creates a pinned Canvas preview with a JSON diff (`before` → `after`) and records a run with `executionMode: "dry_run"`.
 - This gives operators a fast preflight check before enabling or manually running live automations.
 
