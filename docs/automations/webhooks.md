@@ -20,6 +20,38 @@ Aliases resolve the target automation in this order:
 
 If no automation resolves, request is rejected with `404 automation_not_found` and an alias audit event is written.
 
+### Example A — alias invoke via automationId
+```bash
+curl -X POST http://127.0.0.1:8765/hooks/wake \
+  -H "Content-Type: application/json" \
+  -H "x-openclaw-token: your-webhook-secret" \
+  -H "Idempotency-Key: wake-001" \
+  -d '{"automationId":"automation:123"}'
+```
+
+### Example B — alias invoke via webhookPath
+```bash
+curl -X POST http://127.0.0.1:8765/hooks/agent \
+  -H "Content-Type: application/json" \
+  -H "x-openclaw-token: your-webhook-secret" \
+  -H "Idempotency-Key: agent-001" \
+  -d '{"webhookPath":"/hooks/automations/demo"}'
+```
+
+### Unresolved alias example (and fix)
+Request:
+```bash
+curl -X POST http://127.0.0.1:8765/hooks/wake \
+  -H "Content-Type: application/json" \
+  -H "x-openclaw-token: your-webhook-secret" \
+  -d '{}'
+```
+Response:
+```json
+{ "error": "automation_not_found", "correlationId": "trace:..." }
+```
+Fix: provide either `automationId`/`id` or `webhookPath`/`path`.
+
 ## Security posture
 - Loopback-only by default (`127.0.0.1` / `::1`).
 - Default-deny CORS (only local control-ui origins are allowed globally).
