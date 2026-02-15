@@ -19,10 +19,13 @@ async function refreshApprovals() {
   const missionRes = await api('/api/mission-control');
   if (!missionRes.ok) return;
   const data = await missionRes.json();
+  const approvalsRes = await api('/api/approvals');
+  const approvalsData = approvalsRes.ok ? await approvalsRes.json() : { approvals: [] };
   state = {
     pairing: data.approvals?.pairing ?? [],
     permissions: data.approvals?.permissions ?? [],
     failures: data.failures ?? [],
+    automations: approvalsData.approvals ?? [],
   };
   render();
 }
@@ -87,9 +90,25 @@ function render() {
   }
 
   if (activeTab === 'other') {
-    const items = state.failures.filter((fail) => matchesSearch(`${fail.displayName} ${fail.lastError || ''}`));
-    approvalsList.innerHTML = items.length ? '' : '<div class="status">No alerts</div>';
-    items.forEach((fail) => {
+    const failures = state.failures.filter((fail) => matchesSearch(`${fail.displayName} ${fail.lastError || ''}`));
+    const automations = (state.automations || []).filter((req) => matchesSearch(req.subject?.automationId || ''));
+    approvalsList.innerHTML = failures.length || automations.length ? '' : '<div class="status">No alerts</div>';
+
+    automations.forEach((req) => {
+      const card = document.createElement('div');
+      card.className = 'approvalItem';
+      card.innerHTML = `
+        <strong>Automation approval</strong>
+        <div class="timelineMeta">${req.subject?.automationId}</div>
+        <div class="approvalActions">
+          <button data-action="approve-automation" data-id="${req.id}">Approve</button>
+          <button data-action="deny-automation" data-id="${req.id}">Deny</button>
+        </div>
+      `;
+      approvalsList.appendChild(card);
+    });
+
+    failures.forEach((fail) => {
       const card = document.createElement('div');
       card.className = 'approvalItem';
       card.innerHTML = `
@@ -149,6 +168,13 @@ approvalsList.addEventListener('click', async (e) => {
   }
   if (activeTab === 'other' && action === 'retry') {
     await api(`/api/channels/${btn.dataset.id}/retry`, { method: 'POST' });
+    refreshApprovals();
+  }
+  if (activeTab === 'other' && (action === 'approve-automation' || action === 'deny-automation')) {
+    await api(`/api/approvals/${btn.dataset.id}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision: action === 'approve-automation' ? 'approved' : 'denied', actorId: 'user:local' }),
+    });
     refreshApprovals();
   }
 });

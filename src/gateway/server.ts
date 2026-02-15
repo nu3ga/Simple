@@ -26,6 +26,24 @@ import { canRetry } from "../channels/retry.js";
 import { validateCanvasDoc, sanitizeMarkdown } from "../canvas/schema.js";
 import { createCanvasDoc, getCanvasDoc, listCanvasDocs, updateCanvasDoc, upsertCanvasDoc } from "../canvas/store.js";
 import { scanLocalSkill } from "../skills/scan.js";
+import { createTask, listTasks, updateTask } from "../tasks/store.js";
+import {
+  createAutomation,
+  getAutomation,
+  listAutomations,
+  updateAutomation,
+  listRuns,
+  createRun,
+  updateRun,
+  recordIdempotency,
+  findIdempotency,
+  pruneIdempotency,
+  getRun,
+  findAutomationByWebhookPath,
+} from "../automations/store.js";
+import { evaluateApprovalPolicy } from "../automations/policy.js";
+import { computeNextRunAt, rehydrateSchedules, startScheduler } from "../automations/scheduler.js";
+import { createApproval, decideApproval, listApprovals } from "../approvals/store.js";
 import { createInstall, disableInstall, listSkills, removeInstall, upsertSkillVersion, findVersion } from "../skills/store.js";
 import {
   createPermissionGrant,
@@ -46,6 +64,21 @@ const cfg = loadConfig();
 const host = resolveGatewayBind(cfg);
 const port = resolveGatewayPort(cfg);
 const token = resolveGatewayToken(cfg);
+
+const webhookRateState = new Map<string, { windowStart: number; count: number }>();
+
+function parseRateLimit(rateLimit: string | null | undefined) {
+  if (!rateLimit) return null;
+  const [countRaw, windowRaw] = rateLimit.split("/");
+  const count = Number(countRaw);
+  if (!count || !windowRaw) return null;
+  const window = windowRaw.trim();
+  if (window === "min" || window === "minute") return { count, windowMs: 60_000 };
+  if (window === "hour") return { count, windowMs: 3_600_000 };
+  if (window.endsWith("s")) return { count, windowMs: Number(window.replace("s", "")) * 1000 };
+  if (window.endsWith("m")) return { count, windowMs: Number(window.replace("m", "")) * 60_000 };
+  return null;
+}
 
 function setSecurityHeaders(res: http.ServerResponse) {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -104,6 +137,26 @@ function isLoopback(req: http.IncomingMessage): boolean {
 
 function isDevMode(): boolean {
   return process.env.NODE_ENV === "development" || process.env.DEV_MODE === "true";
+}
+
+function buildDryRunDiff(automation: any) {
+  const now = new Date().toISOString();
+  const before = {
+    automationId: automation.id,
+    enabled: automation.enabled,
+    trigger: automation.trigger,
+    approvalPolicy: automation.approvalPolicy,
+    lastRunAt: automation.lastRunAt ?? null,
+    nextRunAt: automation.nextRunAt ?? null,
+  };
+  const after = {
+    ...before,
+    simulationAt: now,
+    simulatedStatus: "succeeded",
+    executionMode: "dry_run",
+    nextRunAt: automation.trigger?.kind === "schedule" ? computeNextRunAt(automation.trigger, new Date(now)) : null,
+  };
+  return { before: JSON.stringify(before, null, 2), after: JSON.stringify(after, null, 2) };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -519,6 +572,25 @@ const server = http.createServer(async (req, res) => {
         target: `telegram:${sender}`,
         correlationId,
       });
+
+      const task = createTask({
+        title: envelope.text.slice(0, 120) || "New inbound message",
+        description: envelope.text,
+        status: "inbox",
+        priority: "medium",
+        labels: ["telegram"],
+        source: { kind: "channel", id: `telegram:${sender}` },
+        correlationIds: [correlationId],
+      });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: "system" },
+        action: "tasks.created",
+        target: task.id,
+        correlationId,
+      });
+
       const route = matchRoute(envelope, listRoutes());
       let inboxItem = null;
       let canvasDoc = null;
@@ -616,12 +688,95 @@ const server = http.createServer(async (req, res) => {
         });
       }
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ envelope, routeMatched: Boolean(route), inboxItem, correlationId, canvasDoc }));
+      res.end(JSON.stringify({ envelope, routeMatched: Boolean(route), inboxItem, correlationId, canvasDoc, task }));
     });
     return;
   }
 
-  if (req.url === "/api/skills" && req.method === "GET") {
+  if (reqPath === "/api/tasks" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ tasks: listTasks() }));
+    return;
+  }
+
+  if (reqPath === "/api/tasks" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const task = createTask(payload);
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "system", id: payload.actorId ?? "system" },
+        action: "tasks.created",
+        target: task.id,
+        correlationId: payload.correlationId,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ task }));
+    });
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/tasks/") && reqPath?.endsWith("/move") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const task = updateTask(id, { status: payload.status });
+      if (!task) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "task_not_found" }));
+        return;
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "tasks.moved",
+        target: task.id,
+        correlationId: payload.correlationId,
+        meta: { status: task.status },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ task }));
+    });
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/tasks/") && req.method === "PUT") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const task = updateTask(id, payload);
+      if (!task) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "task_not_found" }));
+        return;
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "tasks.updated",
+        target: task.id,
+        correlationId: payload.correlationId,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ task }));
+    });
+    return;
+  }
+
+  if (reqPath === "/api/skills" && req.method === "GET") {
     if (!requireAuth(req, res)) return;
     const data = listSkills();
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -644,9 +799,11 @@ const server = http.createServer(async (req, res) => {
     const channels = listChannels();
     const pairing = listPairingRequests();
     const permissions = listPermissionRequests();
+    const approvals = listApprovals();
     const recent = getRecentAuditEvents(10);
     const pendingPairing = pairing.filter((item) => !item.approved && new Date(item.expiresAt).getTime() > Date.now());
     const pendingPermissions = permissions.filter((item) => item.status === "pending");
+    const pendingAutomations = approvals.filter((item) => item.status === "pending");
     const failures = channels.filter((item) => item.status === "error" || item.lastError);
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(
@@ -655,14 +812,398 @@ const server = http.createServer(async (req, res) => {
           gateway: { status: "online", host, port, bind: host },
           lastEventAt: recent[0]?.at ?? null,
           channelsConnected: channels.filter((item) => item.status === "connected").length,
-          pendingApprovals: pendingPairing.length + pendingPermissions.length,
+          pendingApprovals: pendingPairing.length + pendingPermissions.length + pendingAutomations.length,
         },
         channels,
-        approvals: { pairing: pendingPairing, permissions: pendingPermissions },
+        approvals: { pairing: pendingPairing, permissions: pendingPermissions, automations: pendingAutomations },
         recentEvents: recent,
         failures,
       }),
     );
+    return;
+  }
+
+  if (reqPath === "/api/automations" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ automations: listAutomations() }));
+    return;
+  }
+
+  if (reqPath === "/api/automations" && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const automation = createAutomation({
+        name: payload.name,
+        enabled: Boolean(payload.enabled ?? false),
+        trigger: payload.trigger,
+        actionPlan: payload.actionPlan ?? { summary: "", steps: [], requestedScopes: [] },
+        approvalPolicy: payload.approvalPolicy ?? "always_ask",
+      });
+      const nextRunAt = computeNextRunAt(automation.trigger);
+      updateAutomation(automation.id, { nextRunAt });
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "automations.created",
+        target: automation.id,
+      });
+
+      const policy = evaluateApprovalPolicy(automation.approvalPolicy, automation.actionPlan.requestedScopes || []);
+      if (policy.requiresApproval) {
+        updateAutomation(automation.id, { enabled: false, lastError: policy.reason });
+        createApproval({
+          kind: "automation",
+          subject: { automationId: automation.id },
+          requestedScopes: automation.actionPlan.requestedScopes || [],
+          policy: automation.approvalPolicy,
+        });
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "approvals.requested",
+          target: automation.id,
+          meta: { reason: policy.reason },
+        });
+      }
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ automation: getAutomation(automation.id) }));
+    });
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/automations/") && reqPath?.endsWith("/runs") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ runs: listRuns(id) }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/automations/") && reqPath?.endsWith("/run") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    const automation = getAutomation(id);
+    if (!automation) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "automation_not_found" }));
+      return;
+    }
+    const correlationId = `trace:${crypto.randomUUID()}`;
+    const runId = `run:${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    createRun({
+      id: runId,
+      automationId: automation.id,
+      status: "running",
+      startedAt: now,
+      correlationId,
+      executionMode: "live",
+    });
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: now,
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_started",
+      target: automation.id,
+      correlationId,
+    });
+    updateRun(runId, { status: "succeeded", finishedAt: new Date().toISOString(), summary: "Run completed" });
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: new Date().toISOString(),
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_succeeded",
+      target: automation.id,
+      correlationId,
+      meta: { executionMode: "live" },
+    });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ runId, correlationId }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/automations/") && reqPath?.endsWith("/dry-run") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    const automation = getAutomation(id);
+    if (!automation) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "automation_not_found" }));
+      return;
+    }
+
+    const correlationId = `trace:${crypto.randomUUID()}`;
+    const runId = `run:${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    createRun({
+      id: runId,
+      automationId: automation.id,
+      status: "running",
+      startedAt: now,
+      correlationId,
+      executionMode: "dry_run",
+    });
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: now,
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_started",
+      target: automation.id,
+      correlationId,
+      meta: { executionMode: "dry_run" },
+    });
+
+    const diff = buildDryRunDiff(automation);
+    const preview = {
+      schemaVersion: 1,
+      title: `Dry-run preview • ${automation.name}`,
+      pinned: true,
+      source: { kind: "automation", id: automation.id },
+      blocks: [
+        {
+          type: "notice",
+          data: {
+            variant: "info",
+            title: "Simulation only",
+            body: "No side effects were executed. This preview shows a sandboxed diff of expected state updates.",
+          },
+          meta: { id: `block:${crypto.randomUUID()}`, order: 1, title: "Safety" },
+        },
+        {
+          type: "diff",
+          data: diff,
+          meta: { id: `block:${crypto.randomUUID()}`, order: 2, title: "State diff", language: "json" },
+        },
+      ],
+    };
+    const validation = validateCanvasDoc(preview);
+    const canvasDoc = validation.ok && validation.doc ? upsertCanvasDoc(validation.doc) : null;
+
+    updateRun(runId, {
+      status: "succeeded",
+      finishedAt: new Date().toISOString(),
+      summary: "Dry-run simulation completed",
+    });
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: new Date().toISOString(),
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_succeeded",
+      target: automation.id,
+      correlationId,
+      meta: { executionMode: "dry_run", canvasId: canvasDoc?.id ?? null },
+    });
+
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ runId, correlationId, canvasId: canvasDoc?.id ?? null }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/automations/") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    const automation = getAutomation(id);
+    if (!automation) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "automation_not_found" }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ automation }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/automations/") && req.method === "PUT") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const automation = updateAutomation(id, payload);
+      if (!automation) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "automation_not_found" }));
+        return;
+      }
+      if (automation.trigger.kind === "schedule") {
+        updateAutomation(id, { nextRunAt: computeNextRunAt(automation.trigger) });
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: automation.enabled ? "automations.enabled" : "automations.disabled",
+        target: automation.id,
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ automation: getAutomation(id) }));
+    });
+    return;
+  }
+
+  if (reqPath === "/api/approvals" && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ approvals: listApprovals() }));
+    return;
+  }
+
+  if (reqPath?.startsWith("/api/approvals/") && reqPath?.endsWith("/decide") && req.method === "POST") {
+    if (!requireAuth(req, res)) return;
+    const id = reqPath.split("/")[3];
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const payload = JSON.parse(body || "{}");
+      const approval = decideApproval(id, payload.decision);
+      if (!approval) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "approval_not_found" }));
+        return;
+      }
+      if (approval.kind === "automation" && typeof approval.subject?.automationId === "string" && payload.decision === "approved") {
+        updateAutomation(approval.subject.automationId, { enabled: true, lastError: null });
+      }
+      writeAuditEvent({
+        id: crypto.randomUUID(),
+        at: new Date().toISOString(),
+        actor: { kind: "user", id: payload.actorId ?? "user:local" },
+        action: "approvals.decided",
+        target: approval.id,
+        meta: { decision: payload.decision },
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ approval }));
+    });
+    return;
+  }
+
+  if (reqPath?.startsWith("/hooks/") && req.method === "POST") {
+    if (!isLoopback(req)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "loopback_only" }));
+      return;
+    }
+    const automation = findAutomationByWebhookPath(reqPath);
+    if (!automation || automation.trigger.kind !== "webhook") {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "automation_not_found" }));
+      return;
+    }
+    const tokenHeader = req.headers.authorization?.startsWith("Bearer ")
+      ? req.headers.authorization.slice("Bearer ".length)
+      : req.headers["x-openclaw-token"];
+    const secret = automation.trigger.secretRef?.startsWith("secret:")
+      ? automation.trigger.secretRef.replace("secret:", "")
+      : automation.trigger.secretRef;
+    if (!secret || tokenHeader !== secret) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return;
+    }
+    const rate = parseRateLimit(automation.trigger.rateLimit);
+    if (rate) {
+      const now = Date.now();
+      const state = webhookRateState.get(automation.id) ?? { windowStart: now, count: 0 };
+      if (now - state.windowStart > rate.windowMs) {
+        state.windowStart = now;
+        state.count = 0;
+      }
+      state.count += 1;
+      webhookRateState.set(automation.id, state);
+      if (state.count > rate.count) {
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "rate_limited" }));
+        return;
+      }
+    }
+
+    const idemKey = req.headers["idempotency-key"]?.toString() || new URL(req.url ?? "", `http://${host}:${port}`).searchParams.get("idempotencyKey");
+    pruneIdempotency(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+    if (idemKey) {
+      const existing = findIdempotency(automation.id, idemKey);
+      if (existing) {
+        const run = getRun(existing.runId);
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "automations.run_succeeded",
+          target: automation.id,
+          correlationId: existing.correlationId,
+          meta: { idempotent_replay: true },
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ runId: existing.runId, status: run?.status ?? "unknown", correlationId: existing.correlationId }));
+        return;
+      }
+    }
+
+    const policy = evaluateApprovalPolicy(automation.approvalPolicy, automation.actionPlan.requestedScopes || []);
+    const approvals = listApprovals().filter((item) => item.subject?.automationId === automation.id);
+    const approved = approvals.some((item) => item.status === "approved");
+    if (policy.requiresApproval && !approved) {
+      if (!approvals.some((item) => item.status === "pending")) {
+        createApproval({
+          kind: "automation",
+          subject: { automationId: automation.id },
+          requestedScopes: automation.actionPlan.requestedScopes || [],
+          policy: automation.approvalPolicy,
+        });
+        writeAuditEvent({
+          id: crypto.randomUUID(),
+          at: new Date().toISOString(),
+          actor: { kind: "system", id: "system" },
+          action: "approvals.requested",
+          target: automation.id,
+          meta: { reason: policy.reason },
+        });
+      }
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "approval_required" }));
+      return;
+    }
+
+    const correlationId = `trace:${crypto.randomUUID()}`;
+    const runId = `run:${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    createRun({
+      id: runId,
+      automationId: automation.id,
+      status: "running",
+      startedAt: now,
+      correlationId,
+      executionMode: "live",
+      idempotencyKey: idemKey ?? null,
+    });
+    if (idemKey) recordIdempotency(automation.id, idemKey, runId, correlationId);
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: now,
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_started",
+      target: automation.id,
+      correlationId,
+    });
+    updateRun(runId, { status: "succeeded", finishedAt: new Date().toISOString(), summary: "Webhook run completed" });
+    writeAuditEvent({
+      id: crypto.randomUUID(),
+      at: new Date().toISOString(),
+      actor: { kind: "system", id: "system" },
+      action: "automations.run_succeeded",
+      target: automation.id,
+      correlationId,
+    });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ runId, correlationId }));
     return;
   }
 
@@ -1016,6 +1557,34 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (reqPath === "/tasks" || reqPath === "/tasks.html") {
+    const filePath = path.join(process.cwd(), "ui", "public", "tasks.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/automations" || reqPath === "/automations.html") {
+    const filePath = path.join(process.cwd(), "ui", "public", "automations.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/automations/new" || reqPath === "/automations-new.html") {
+    const filePath = path.join(process.cwd(), "ui", "public", "automations-new.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath?.startsWith("/automations/") && reqPath !== "/automations/new") {
+    const filePath = path.join(process.cwd(), "ui", "public", "automations-detail.html");
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
   if (reqPath === "/app.js") {
     const filePath = path.join(process.cwd(), "ui", "public", "app.js");
     res.writeHead(200, { "Content-Type": "application/javascript" });
@@ -1032,6 +1601,20 @@ const server = http.createServer(async (req, res) => {
 
   if (reqPath === "/approvals.js") {
     const filePath = path.join(process.cwd(), "ui", "public", "approvals.js");
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/tasks.js") {
+    const filePath = path.join(process.cwd(), "ui", "public", "tasks.js");
+    res.writeHead(200, { "Content-Type": "application/javascript" });
+    res.end(fs.readFileSync(filePath, "utf8"));
+    return;
+  }
+
+  if (reqPath === "/automations.js") {
+    const filePath = path.join(process.cwd(), "ui", "public", "automations.js");
     res.writeHead(200, { "Content-Type": "application/javascript" });
     res.end(fs.readFileSync(filePath, "utf8"));
     return;
@@ -1068,6 +1651,9 @@ wss.on("connection", (socket, req) => {
   }
   socket.send(JSON.stringify({ type: "gateway.ready" }));
 });
+
+rehydrateSchedules();
+startScheduler();
 
 server.listen(port, host, () => {
   console.log(`[gateway] listening on http://${host}:${port}`);

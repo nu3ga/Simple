@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>New Automation</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>New Automation</h1>
+      <div class="row">
+        <input id="autoName" placeholder="Automation name" />
+        <select id="autoTriggerKind">
+          <option value="schedule">Schedule</option>
+          <option value="webhook">Webhook</option>
+        </select>
+      </div>
+      <div id="triggerSchedule" class="row">
+        <input id="autoCron" placeholder="Cron (0 9 * * *)" />
+        <input id="autoTimezone" placeholder="Timezone (Europe/Riga)" />
+      </div>
+      <div id="triggerWebhook" class="row" style="display:none;">
+        <input id="autoPath" placeholder="/hooks/automation" />
+        <input id="autoSecret" placeholder="secret:token" />
+        <input id="autoRate" placeholder="10/min" />
+      </div>
+      <div class="row">
+        <select id="autoPolicy">
+          <option value="always_ask">Always ask</option>
+          <option value="ask_high_risk">Ask only for high-risk</option>
+          <option value="never_ask">Never ask (low-risk only)</option>
+        </select>
+      </div>
+      <div class="row">
+        <textarea id="autoNL" rows="4" placeholder="Describe the automation"></textarea>
+      </div>
+      <div class="row">
+        <input id="autoScopes" placeholder="Requested scopes (comma-separated)" />
+      </div>
+      <div class="row">
+        <button id="autoPreview">Preview plan</button>
+        <button id="autoCreate">Create</button>
+      </div>
+      <pre id="autoPlan"></pre>
+    </main>
+    <script src="/automations.js"></script>
+  </body>
+</html>

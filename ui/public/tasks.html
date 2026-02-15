@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tasks</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>Tasks</h1>
+      <div class="row">
+        <input id="taskTitle" placeholder="Task title" />
+        <input id="taskDescription" placeholder="Description" />
+        <select id="taskPriority">
+          <option value="low">Low</option>
+          <option value="medium" selected>Medium</option>
+          <option value="high">High</option>
+        </select>
+        <button id="taskCreate">Create</button>
+      </div>
+      <div class="grid-two">
+        <div>
+          <h3>Inbox</h3>
+          <div id="tasksInbox"></div>
+        </div>
+        <div>
+          <h3>Doing</h3>
+          <div id="tasksDoing"></div>
+        </div>
+        <div>
+          <h3>Waiting</h3>
+          <div id="tasksWaiting"></div>
+        </div>
+        <div>
+          <h3>Done</h3>
+          <div id="tasksDone"></div>
+        </div>
+      </div>
+    </main>
+    <script src="/tasks.js"></script>
+  </body>
+</html>

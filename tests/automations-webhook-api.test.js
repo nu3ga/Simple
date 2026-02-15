@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { queryAuditEvents } from "../src/audit/audit-log.js";
+
+const port = 21000 + Math.floor(Math.random() * 10000);
+const token = "auto-token";
+const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-auto-"));
+process.env.OPENCLAW_STATE_DIR = stateDir;
+let proc;
+
+async function waitForHealth() {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/health`);
+      if (res.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("gateway_not_ready");
+}
+
+async function api(pathname, options = {}) {
+  return fetch(`http://127.0.0.1:${port}${pathname}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+}
+
+test.before(async () => {
+  proc = spawn("node", ["--import", "tsx", "src/gateway/server.ts"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      OPENCLAW_GATEWAY_PORT: String(port),
+      OPENCLAW_GATEWAY_TOKEN: token,
+      OPENCLAW_STATE_DIR: stateDir,
+      DEV_MODE: "true",
+      NODE_ENV: "development",
+    },
+    stdio: "ignore",
+  });
+  await waitForHealth();
+});
+
+test.after(async () => {
+  proc?.kill();
+});
+
+test("webhook trigger respects idempotency", async () => {
+  const createRes = await api("/api/automations", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Webhook demo",
+      enabled: true,
+      trigger: { kind: "webhook", path: "/hooks/automations/demo", secretRef: "secret:token", rateLimit: "10/min" },
+      actionPlan: { summary: "", steps: [], requestedScopes: [] },
+      approvalPolicy: "never_ask",
+    }),
+  });
+  assert.equal(createRes.status, 200);
+
+  const hookRes = await fetch(`http://127.0.0.1:${port}/hooks/automations/demo`, {
+    method: "POST",
+    headers: { "x-openclaw-token": "token", "Idempotency-Key": "abc" },
+  });
+  assert.equal(hookRes.status, 200);
+  const payload = await hookRes.json();
+
+  const replay = await fetch(`http://127.0.0.1:${port}/hooks/automations/demo`, {
+    method: "POST",
+    headers: { "x-openclaw-token": "token", "Idempotency-Key": "abc" },
+  });
+  assert.equal(replay.status, 200);
+  const replayPayload = await replay.json();
+  assert.equal(replayPayload.runId, payload.runId);
+
+  const events = queryAuditEvents({ actionPrefix: "automations.run_", limit: 20 }).events;
+  assert.ok(events.some((evt) => evt.meta?.idempotent_replay));
+});
